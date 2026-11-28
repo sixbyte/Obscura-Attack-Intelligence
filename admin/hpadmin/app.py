@@ -218,16 +218,30 @@ def _host_only(value: str) -> str:
 
 
 def _origin_ok(request: web.Request, required: bool) -> bool:
-    """Origin (or Referer) must name a loopback host; blocks CSRF and DNS rebinding."""
+    """CSRF / DNS-rebinding guard for state-changing requests.
+
+    The request must come from this same admin origin (any loopback host:port, e.g. an SSH tunnel on
+    127.0.0.1:9000): Sec-Fetch-Site must be same-origin when the browser sends it, and Origin (or
+    Referer) must name the same loopback host:port as the request. ``required`` = a source must be
+    present (UI forms); the MCP endpoint (non-browser clients) passes required=False.
+    """
     from urllib.parse import urlsplit
-    src = request.headers.get("Origin") or request.headers.get("Referer")
-    if not src or src == "null":
-        return not required
+    sfs = (request.headers.get("Sec-Fetch-Site") or "").lower()
+    if sfs and sfs not in ("same-origin", "none") or (required and sfs == "none"):
+        return False
+    origin = request.headers.get("Origin")
+    src = origin if origin and origin != "null" else request.headers.get("Referer")
+    if not src:
+        return (not required) or sfs == "same-origin"
     try:
-        host = urlsplit(src).hostname or ""
+        u = urlsplit(src)
+        host = (u.hostname or "").lower()
+        netloc = u.netloc.lower()
     except ValueError:
         return False
-    return host.lower() in LOOPBACK_HOSTS or f"[{host.lower()}]" in LOOPBACK_HOSTS
+    if host not in LOOPBACK_HOSTS and f"[{host}]" not in LOOPBACK_HOSTS:
+        return False
+    return netloc == (request.host or "").lower() if required else True
 
 
 def csrf_token(pw: str) -> str:
@@ -279,7 +293,7 @@ def make_middlewares(user: str, pw: str, mcp_token: str | None):
         resp.headers["Content-Security-Policy"] = CSP
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Referrer-Policy"] = "same-origin"  # same-origin Origin/Referer is needed for CSRF checks
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
