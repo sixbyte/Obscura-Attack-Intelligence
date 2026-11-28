@@ -11,7 +11,7 @@
   {% if r.status == 'proposed' %}{{ status_form('rejected', 'Reject', 'bad') }}{% endif %}
   {% if r.source == 'official' %}<span class="badge-official">official · {{ r.path|vis }}</span> <a href="/rules/{{ r.id }}/copy">Copy as local rule</a>
   {% else %}<form method="post" action="/rules/{{ r.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="bad">Delete</button></form>
-  <a href="/rules/{{ r.id }}/export">Contribute (export for a pull request)</a>{% endif %}
+  <a class="btn" href="/rules/{{ r.id }}/export">Contribute: open a pull request</a>{% endif %}
   <a href="/detections?rule={{ r.id }}">All detections ({{ r.hits }})</a>
 </div>
 <table class="kv">

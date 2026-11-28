@@ -47,3 +47,19 @@ def test_run_tests():
     assert run_tests(doc, rule) == []
     doc["tests"]["nomatch"].append({"proto": "http", "event": "request", "path": "/probe.php"})
     assert run_tests(doc, rule)
+
+
+def test_pr_link_prefills_and_falls_back(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    from hpadmin.ruleviews import contrib_pr_link
+    monkeypatch.setenv("RULES_REPO", "sixbyte/Obscura-Attack-Intelligence")
+    x = {"path": "rules/http/x.yml", "yaml": "title: x\n", "findings": [], "errors": []}
+    link = contrib_pr_link(x)
+    u = urlsplit(link["url"])
+    assert link["prefilled"] and u.netloc == "github.com" and u.path == "/sixbyte/Obscura-Attack-Intelligence/new/main"
+    assert parse_qs(u.query) == {"filename": ["rules/http/x.yml"], "value": ["title: x\n"]}
+    big = dict(x, yaml="a: " + "x" * 9000)
+    assert contrib_pr_link(big)["prefilled"] is False
+    assert contrib_pr_link(dict(x, findings=["ip"]))["ok"] is False
+    monkeypatch.setenv("RULES_CONTRIB_REPO", "evil.com/../x")
+    assert contrib_pr_link(x)["ok"] is False

@@ -16,7 +16,7 @@ To tweak an official rule, open it and use **Copy as local rule**.
 ## Contributing a detection rule
 
 1. Create or refine the rule in the admin UI (**Rules → New rule**, or let an LLM propose one). Use **Validate & backtest** until it matches the attack without being noisy.
-2. Open the rule and click **Contribute (export for a pull request)**, or export all enabled local rules:
+2. Click **PR ↗** next to the rule (or **Contribute** on its page), fill in author and description, and press **Open pull request on GitHub** once all checks pass — GitHub opens a pre-filled "new file" page in your fork. Alternatively export all enabled local rules:
    ```bash
    ./scripts/export-rules.sh
    ```

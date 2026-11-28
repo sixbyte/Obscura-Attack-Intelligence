@@ -160,6 +160,7 @@ services:
       RULES_REPO: ${RULES_REPO:-sixbyte/Obscura-Attack-Intelligence}
       RULES_BRANCH: ${RULES_BRANCH:-main}
       RULES_UPDATE_ENABLED: ${RULES_UPDATE_ENABLED:-true}
+      RULES_CONTRIB_REPO: ${RULES_CONTRIB_REPO:-}    # where "Contribute" opens pull requests (default: RULES_REPO)
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro

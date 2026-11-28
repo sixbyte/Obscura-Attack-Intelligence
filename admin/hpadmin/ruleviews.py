@@ -202,7 +202,7 @@ class RuleViews:
         doc["author"] = "local"
         return await self.new_form(request, None, dump_rule(doc))
 
-    def _export(self, rid: str) -> dict:
+    def _export(self, rid: str, author: str = "", description: str = "") -> dict:
         r = self._row(rid)
         sample = self.q("SELECT e.raw FROM detections d JOIN events e ON e.id=d.event_id WHERE d.rule_id=? "
                         "ORDER BY d.id DESC LIMIT 1", (rid,))
@@ -211,15 +211,25 @@ class RuleViews:
         except ValueError:
             ev = None
         try:
-            return {"row": r, **contrib.export_rule(r["yaml"], ev if isinstance(ev, dict) else None)}
+            return {"row": r, **contrib.export_rule(r["yaml"], ev if isinstance(ev, dict) else None,
+                                                    author=author, description=description)}
         except RuleError as exc:
             return {"row": r, "error": str(exc)}
 
     async def export_page(self, request: web.Request):
-        return self.v.render("rule_export.html", x=self._export(request.match_info["rid"]), nav="rules")
+        q = request.query
+        x = self._export(request.match_info["rid"], q.get("author", "")[:100], q.get("description", "")[:2000])
+        pr = None
+        if "error" not in x:
+            pr = contrib_pr_link(x)
+            existing = self.q("SELECT id FROM rules WHERE source='official' AND path=?", (x["path"][len("rules/"):],))
+            if existing:
+                x["warnings"].append(f"an official rule already uses {x['path']} - change the title to get another file name")
+        return self.v.render("rule_export.html", x=x, pr=pr, nav="rules")
 
     async def export_file(self, request: web.Request):
-        x = self._export(request.match_info["rid"])
+        q = request.query
+        x = self._export(request.match_info["rid"], q.get("author", "")[:100], q.get("description", "")[:2000])
         if "error" in x or x.get("findings"):
             raise web.HTTPConflict(text="this rule contains sensitive data or errors - see the export page")
         name = x["path"].rsplit("/", 1)[-1]
@@ -256,3 +266,28 @@ class RuleViews:
         form = await request.post()
         ok, msg = officialset.rollback(str(form.get("name", "")))
         raise web.HTTPSeeOther("/rules/updates?" + urlencode({"msg": msg}))
+
+
+# ------------------------------------------------------------ pull requests
+CONTRIB_URL_MAX = 7500  # stay well below browser / GitHub URL limits
+
+
+def contrib_pr_link(x: dict) -> dict:
+    """GitHub 'create new file' page pre-filled with the rule (no token: the user's browser does the PR).
+
+    GitHub forks the repository for non-collaborators and offers "Propose new file" -> pull request.
+    """
+    import re as _re
+    repo = os.environ.get("RULES_CONTRIB_REPO") or os.environ.get("RULES_REPO", "sixbyte/Obscura-Attack-Intelligence")
+    branch = os.environ.get("RULES_BRANCH", "main")
+    if not _re.fullmatch(r"[A-Za-z0-9_.\-]{1,100}/[A-Za-z0-9_.\-]{1,100}", repo) or \
+            not _re.fullmatch(r"[A-Za-z0-9_.\-/]{1,100}", branch):
+        return {"ok": False, "reason": "RULES_CONTRIB_REPO / RULES_BRANCH is not a valid GitHub repository/branch"}
+    if x.get("findings") or x.get("errors"):
+        return {"ok": False, "reason": "fix the problems listed above first", "repo": repo}
+    base = f"https://github.com/{repo}/new/{branch}"
+    full = base + "?" + urlencode({"filename": x["path"], "value": x["yaml"]})
+    short = base + "?" + urlencode({"filename": x["path"]})
+    if len(full) <= CONTRIB_URL_MAX:
+        return {"ok": True, "url": full, "prefilled": True, "repo": repo}
+    return {"ok": True, "url": short, "prefilled": False, "repo": repo}

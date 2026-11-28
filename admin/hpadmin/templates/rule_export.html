@@ -1,23 +1,44 @@
 {% extends "base.html" %}
 {% block body %}
-<h2>Contribute this rule <small>prepare it for a pull request to the official rule set</small></h2>
+<h2>Contribute this rule <small>open a pull request to the official rule set on GitHub</small></h2>
 {% if x.error is defined %}<div class="warn">{{ x.error|vis }}</div>{% else %}
+
+<section class="card"><h3>1. Describe the rule</h3>
+<form method="get" action="/rules/{{ x.row.id }}/export" class="ruleform">
+  <label>Author (your name or GitHub handle) <input name="author" value="{{ '' if 'TODO' in x.author else x.author }}" size="40" maxlength="100"></label>
+  <label>Description (what it detects and why)<textarea name="description" rows="3" maxlength="2000">{{ '' if 'TODO' in x.description else x.description }}</textarea></label>
+  <div><button>Update preview &amp; re-check</button></div>
+</form>
+<p class="muted">Tests: the rule needs at least one event under <code>tests.match</code>. One is generated (redacted) from an observed detection when possible; otherwise add a <code>tests:</code> block to the rule on its <a href="/rules/{{ x.row.id }}">edit page</a> (format: docs/rule-guide.md in the repository).</p>
+</section>
+
 {% if x.findings %}<section class="card errbox"><h3>Sensitive data — remove before sharing</h3>
   {% for f in x.findings %}<p><code>{{ f|vis(500) }}</code></p>{% endfor %}
-  <p class="muted">Rules must not contain captured attacker IPs, credentials, hashes or e-mail addresses. Use the documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24. <a href="/rules/{{ x.row.id }}">Edit the rule</a>, then come back.</p></section>{% endif %}
-{% if x.warnings or x.test_failures %}<section class="card warnbox"><h3>To check</h3>
-  {% for w in x.warnings %}<p>⚠ {{ w|vis(500) }}</p>{% endfor %}
-  {% for t in x.test_failures %}<p>✗ {{ t|vis(500) }}</p>{% endfor %}</section>{% endif %}
-<table class="kv"><tr><th>File</th><td><code>{{ x.path }}</code></td></tr></table>
-<section class="card"><h3>Rule file</h3><pre>{{ x.yaml|vis }}</pre>
-  {% if not x.findings %}<p><a class="btn" href="/rules/{{ x.row.id }}/export.yml">Download {{ x.path.rsplit('/', 1)[-1] }}</a></p>{% endif %}</section>
-<section class="card"><h3>How to submit</h3>
-<ol>
-  <li>Fork the repository and create a branch.</li>
-  <li>Save the file as <code>{{ x.path }}</code>, fill in <code>description</code>, <code>author</code> and the <code>tests</code> (no real attacker data).</li>
-  <li>Run <code>python scripts/validate_rules.py {{ x.path }}</code> until it reports 0 errors.</li>
-  <li>Open a pull request; CI validates the rule and a maintainer reviews it.</li>
-</ol>
-<p class="muted">Or export all local rules at once with <code>scripts/export-rules.sh</code>. See CONTRIBUTING.md.</p></section>
+  <p class="muted">Rules must not contain captured attacker IPs, credentials, hashes or e-mail addresses. Use 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24. <a href="/rules/{{ x.row.id }}">Edit the rule</a>, then come back.</p></section>{% endif %}
+
+<section class="card {{ 'okbox' if not x.errors and not x.findings else 'warnbox' }}"><h3>2. Checks (same as CI)</h3>
+  {% if not x.errors and not x.findings %}<p>✓ All checks passed: syntax, RE2, metadata, file location, embedded tests, sensitive data.</p>{% endif %}
+  {% for e in x.errors %}<p>✗ <code>{{ e|vis(500) }}</code></p>{% endfor %}
+  {% for w in x.warnings %}<p class="muted">⚠ {{ w|vis(500) }}</p>{% endfor %}
+</section>
+
+<section class="card"><h3>3. Open the pull request</h3>
+{% if pr and pr.ok %}
+  {% if pr.prefilled %}
+  <p><a class="btn" href="{{ pr.url }}" target="_blank" rel="noopener noreferrer">Open pull request on GitHub ↗</a></p>
+  <p class="muted">GitHub opens "Create new file" in <code>{{ pr.repo|vis }}</code> with <code>{{ x.path }}</code> and its content filled in. If you are not a collaborator, GitHub forks the repository for you; choose <b>Propose new file</b> → <b>Create pull request</b>. You need to be signed in to GitHub in this browser. No token or credential is stored here.</p>
+  {% else %}
+  <p>This rule is too long to pre-fill through a link. Copy the rule below (click in the box, select all, copy), then:</p>
+  <p><a class="btn" href="{{ pr.url }}" target="_blank" rel="noopener noreferrer">Open "new file" on GitHub ↗</a> — the file name <code>{{ x.path }}</code> is pre-filled; paste the rule as the content and choose <b>Propose new file</b>.</p>
+  {% endif %}
+{% else %}
+  <p class="muted">Not available yet: {{ (pr.reason if pr else 'unknown')|vis }}.</p>
+{% endif %}
+</section>
+
+<section class="card"><h3>Rule file <code>{{ x.path }}</code></h3>
+  <textarea class="copybox" rows="{{ [x.yaml.count('\n') + 2, 40]|min }}" readonly spellcheck="false">{{ x.yaml }}</textarea>
+  {% if not x.findings %}<p><a href="/rules/{{ x.row.id }}/export.yml?author={{ x.author|urlencode }}&amp;description={{ x.description|urlencode }}">Download as file</a> · or export several local rules at once with <code>scripts/export-rules.sh</code></p>{% endif %}
+</section>
 {% endif %}
 {% endblock %}

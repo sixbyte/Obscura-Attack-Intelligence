@@ -36,7 +36,8 @@
       <td class="nw">{{ r.updated|lt }}</td>
       <td class="nw">{% if r.status in ('proposed', 'disabled', 'rejected') %}{{ status_form(r, 'enabled', 'Enable' if r.status != 'proposed' else 'Approve', 'ok') }}{% endif %}
         {% if r.status == 'enabled' %}{{ status_form(r, 'disabled', 'Disable') }}{% endif %}
-        {% if r.status == 'proposed' %}{{ status_form(r, 'rejected', 'Reject', 'bad') }}{% endif %}</td></tr>
+        {% if r.status == 'proposed' %}{{ status_form(r, 'rejected', 'Reject', 'bad') }}{% endif %}
+        {% if r.source != 'official' %}<a class="small" href="/rules/{{ r.id }}/export" title="open a pull request to the official rules">PR ↗</a>{% endif %}</td></tr>
   {% else %}<tr><td colspan="11" class="muted">No rules yet. Add one, or let an LLM propose rules through the <a href="/mcp-setup">MCP interface</a>.</td></tr>{% endfor %}
 </table>
 {{ pager(page, more, params|urlencode) }}

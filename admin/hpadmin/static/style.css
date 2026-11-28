@@ -75,3 +75,4 @@ button.ok{border-color:#3fb87a;color:#7fe0a8}button.bad{border-color:#c75050;col
 .actions{display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
 .okbox{border-color:#3fb87a}.warnbox{border-color:var(--acc)}.errbox{border-color:#c75050}
 .badge-official{font-size:11px;padding:0 6px;border-radius:4px;border:1px solid #4c9be8;color:#8cc4ff}
+.copybox{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#0b0e13;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px}

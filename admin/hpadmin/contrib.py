@@ -169,12 +169,17 @@ def slug(title: str) -> str:
     return s[:60] or "rule"
 
 
-def export_rule(text: str, sample_event: dict | None = None) -> dict:
-    """Return {path, yaml, findings, warnings} for publishing a local rule."""
+def export_rule(text: str, sample_event: dict | None = None, author: str = "", description: str = "") -> dict:
+    """Return {path, yaml, findings, warnings, errors} for publishing a local rule."""
     rule, doc, warnings = parse_rule(text)
     out = copy.deepcopy(doc)
     out.pop("status", None)
     out = {"title": out.pop("title"), "id": out.pop("id"), "status": "experimental", **out}
+    author, description = author.strip()[:100], description.strip()[:2000]
+    if author:
+        out["author"] = author
+    if description:
+        out["description"] = description
     if not out.get("description"):
         out["description"] = "TODO: describe what the rule detects and why"
         warnings.append("add a description")
@@ -194,8 +199,12 @@ def export_rule(text: str, sample_event: dict | None = None) -> dict:
         out["tests"] = doc["tests"]
     text_out = dump_rule(out)
     findings = sensitive_findings(out)
-    return {"path": f"rules/{rule.service}/{slug(rule.title)}.yml", "yaml": text_out, "findings": findings,
-            "warnings": warnings, "test_failures": [] if not out["tests"].get("match") else run_tests(out, rule)}
+    path = f"rules/{rule.service}/{slug(rule.title)}.yml"
+    return {"path": path, "yaml": text_out, "findings": findings, "warnings": warnings,
+            "test_failures": [] if not out["tests"].get("match") else run_tests(out, rule),
+            # the full CI check: a pull request is only offered when this list is empty
+            "errors": check_rule_file(path, text_out, {}),
+            "author": str(out.get("author", "")), "description": str(out.get("description", ""))}
 
 
 REQUIRED = ("title", "id", "status", "description", "author", "level", "logsource", "detection", "tests")
