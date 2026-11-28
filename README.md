@@ -68,7 +68,12 @@ Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`).
 
 ## Detection rules and LLM-assisted detection engineering
 
-Every event is evaluated against the enabled detection rules as it is ingested. Matches are listed on **Detections**, rules on **Rules**, and **CVEs** shows which CVEs are covered and how often they fired.
+Every event is evaluated against the enabled detection rules as it is ingested.
+
+### Official rules and local rules
+- **Official rules** live in [`rules/`](rules/) (one YAML file per rule, with embedded tests) and are shared through this repository. The admin UI loads them on start and reloads them whenever the files change, so `git pull` is all it takes to get new or improved rules. Official rules are read-only in the UI; you can **disable** any of them locally (the choice survives updates) or **copy** one into a local rule to tweak it.
+- **Local rules** are created in the UI or proposed by an LLM and stay in your installation's database.
+- To share a local rule, use **Contribute** on the rule page or `./scripts/export-rules.sh`, then open a pull request. Exports never include captured data: rules that reference attacker IPs, credentials, hashes or e-mail addresses are refused, and generated test events are redacted. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/rule-guide.md](docs/rule-guide.md). CI validates every rule (`scripts/validate_rules.py`). Matches are listed on **Detections**, rules on **Rules**, and **CVEs** shows which CVEs are covered and how often they fired.
 
 ### Rule format: a Sigma subset
 Rules are written in a subset of [Sigma](https://github.com/SigmaHQ/sigma) (YAML) instead of Suricata/Snort:
@@ -219,6 +224,12 @@ admin/hpadmin/detect.py       rule storage, validation/backtest, detection
 admin/hpadmin/ruleviews.py    Rules / Detections / CVEs / MCP setup pages
 admin/hpadmin/mcp.py          MCP server (tools for LLM detection engineering)
 scripts/llm-rule-loop.sh      headless LLM detection loop (Claude Code)
+scripts/export-rules.sh       export local rules into rules/ for a pull request
+scripts/validate_rules.py     rule validator (syntax, tests, sensitive data) used by CI
+admin/hpadmin/contrib.py      rule export, redaction and embedded rule tests
+rules/                        official detection rules (one YAML file per rule)
+docs/rule-guide.md            how to write rules
+.github/                      CI workflow, PR and issue templates
 scripts/egress-firewall.sh    egress-blocking firewall rules (apply / remove / status / check)
 scripts/egress-guard.sh       entry point of the egress-guard service (apply + periodic re-check)
 scripts/Dockerfile.egress-guard  image for the egress-guard service

@@ -1,0 +1,18 @@
+title: LDAP enumeration of domain users and privileged accounts
+id: cbff38f9-3735-4fb1-be74-2dfae1ec5226
+status: stable
+description: Searches for user objects, admin accounts or SPNs - the reconnaissance step of AD attacks (BloodHound, ldapdomaindump, Kerberoasting).
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: ldap, category: search}
+detection:
+  sel:
+    filter|re: '(objectclass=user|objectcategory=person|samaccounttype=805306368|admincount=1|serviceprincipalname=)'
+  condition: sel
+level: medium
+tags: [attack.discovery, attack.t1087.002, attack.credential_access, attack.t1558.003]
+tests:
+  match:
+    - {proto: ldap, event: search, base: 'DC=corp,DC=local', filter: '(&(objectClass=user)(adminCount=1))'}
+  nomatch:
+    - {proto: ldap, event: search, base: '', filter: '(objectClass=*)'}

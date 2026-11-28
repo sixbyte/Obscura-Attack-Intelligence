@@ -222,6 +222,10 @@ class Ingestor(threading.Thread):
         return off
 
     def poll(self) -> None:
+        sig = detect.official_signature()
+        if sig != getattr(self, "_official_sig", None):
+            self._official_sig = sig
+            self.official = detect.sync_official(self.conn)
         self.detector.refresh()
         for key, d in self.sources:
             self.key, self.log_dir, self.base = key, d, os.path.join(d, "events.jsonl")

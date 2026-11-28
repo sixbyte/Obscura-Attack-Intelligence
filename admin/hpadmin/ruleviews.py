@@ -7,8 +7,10 @@ import uuid
 
 from aiohttp import web
 
-from . import detect
-from .rules import LEVELS, TEMPLATE
+import yaml
+
+from . import contrib, detect
+from .rules import LEVELS, TEMPLATE, RuleError, dump_rule
 
 PAGE = 50
 UUID_RX = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -38,6 +40,9 @@ class RuleViews:
             web.post(r"/rules/{rid:" + UUID_RX + "}/status", self.status_post),
             web.post(r"/rules/{rid:" + UUID_RX + "}/edit", self.edit_post),
             web.post(r"/rules/{rid:" + UUID_RX + "}/delete", self.delete_post),
+            web.get(r"/rules/{rid:" + UUID_RX + "}/copy", self.copy_form),
+            web.get(r"/rules/{rid:" + UUID_RX + "}/export", self.export_page),
+            web.get(r"/rules/{rid:" + UUID_RX + "}/export.yml", self.export_file),
             web.get("/detections", self.detections),
             web.get("/cves", self.cves),
             web.get("/mcp-setup", self.mcp_setup),
@@ -170,3 +175,47 @@ class RuleViews:
 
     async def mcp_setup(self, request: web.Request):
         return self.v.render("mcp.html", info=self.mcp_info, auto=detect.auto_approve(), nav="mcp")
+
+    # ------------------------------------------------- copy / contribute
+    def _row(self, rid: str):
+        rows = self.q("SELECT * FROM rules WHERE id=?", (rid,))
+        if not rows:
+            raise web.HTTPNotFound()
+        return rows[0]
+
+    async def copy_form(self, request: web.Request):
+        r = self._row(request.match_info["rid"])
+        try:
+            doc = yaml.safe_load(r["yaml"])
+        except yaml.YAMLError:
+            doc = None
+        if not isinstance(doc, dict):
+            raise web.HTTPNotFound()
+        doc["id"] = str(uuid.uuid4())
+        doc["title"] = f"{doc.get('title', 'rule')} (local copy)"
+        doc["author"] = "local"
+        return await self.new_form(request, None, dump_rule(doc))
+
+    def _export(self, rid: str) -> dict:
+        r = self._row(rid)
+        sample = self.q("SELECT e.raw FROM detections d JOIN events e ON e.id=d.event_id WHERE d.rule_id=? "
+                        "ORDER BY d.id DESC LIMIT 1", (rid,))
+        try:
+            ev = json.loads(sample[0]["raw"]) if sample else None
+        except ValueError:
+            ev = None
+        try:
+            return {"row": r, **contrib.export_rule(r["yaml"], ev if isinstance(ev, dict) else None)}
+        except RuleError as exc:
+            return {"row": r, "error": str(exc)}
+
+    async def export_page(self, request: web.Request):
+        return self.v.render("rule_export.html", x=self._export(request.match_info["rid"]), nav="rules")
+
+    async def export_file(self, request: web.Request):
+        x = self._export(request.match_info["rid"])
+        if "error" in x or x.get("findings"):
+            raise web.HTTPConflict(text="this rule contains sensitive data or errors - see the export page")
+        name = x["path"].rsplit("/", 1)[-1]
+        return web.Response(body=x["yaml"].encode(), content_type="application/x-yaml", charset="utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})

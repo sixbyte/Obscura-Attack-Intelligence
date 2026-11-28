@@ -1,0 +1,20 @@
+title: PHPUnit eval-stdin.php remote code execution
+id: 48f589d6-d897-406b-aac5-678c71afa985
+status: stable
+description: Requests to PHPUnit's eval-stdin.php, which executes PHP code from the request body when exposed.
+references:
+  - https://nvd.nist.gov/vuln/detail/CVE-2017-9841
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: http, category: request}
+detection:
+  sel:
+    path_decoded|contains: /phpunit/src/util/php/eval-stdin.php
+  condition: sel
+level: high
+tags: [cve.2017-9841, attack.initial_access, attack.t1190]
+tests:
+  match:
+    - {proto: http, event: request, method: POST, path: /vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php, body: '<?php echo md5("x");'}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /vendor/autoload.php}

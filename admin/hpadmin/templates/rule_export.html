@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Contribute this rule <small>prepare it for a pull request to the official rule set</small></h2>
+{% if x.error is defined %}<div class="warn">{{ x.error|vis }}</div>{% else %}
+{% if x.findings %}<section class="card errbox"><h3>Sensitive data — remove before sharing</h3>
+  {% for f in x.findings %}<p><code>{{ f|vis(500) }}</code></p>{% endfor %}
+  <p class="muted">Rules must not contain captured attacker IPs, credentials, hashes or e-mail addresses. Use the documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24. <a href="/rules/{{ x.row.id }}">Edit the rule</a>, then come back.</p></section>{% endif %}
+{% if x.warnings or x.test_failures %}<section class="card warnbox"><h3>To check</h3>
+  {% for w in x.warnings %}<p>⚠ {{ w|vis(500) }}</p>{% endfor %}
+  {% for t in x.test_failures %}<p>✗ {{ t|vis(500) }}</p>{% endfor %}</section>{% endif %}
+<table class="kv"><tr><th>File</th><td><code>{{ x.path }}</code></td></tr></table>
+<section class="card"><h3>Rule file</h3><pre>{{ x.yaml|vis }}</pre>
+  {% if not x.findings %}<p><a class="btn" href="/rules/{{ x.row.id }}/export.yml">Download {{ x.path.rsplit('/', 1)[-1] }}</a></p>{% endif %}</section>
+<section class="card"><h3>How to submit</h3>
+<ol>
+  <li>Fork the repository and create a branch.</li>
+  <li>Save the file as <code>{{ x.path }}</code>, fill in <code>description</code>, <code>author</code> and the <code>tests</code> (no real attacker data).</li>
+  <li>Run <code>python scripts/validate_rules.py {{ x.path }}</code> until it reports 0 errors.</li>
+  <li>Open a pull request; CI validates the rule and a maintainer reviews it.</li>
+</ol>
+<p class="muted">Or export all local rules at once with <code>scripts/export-rules.sh</code>. See CONTRIBUTING.md.</p></section>
+{% endif %}
+{% endblock %}

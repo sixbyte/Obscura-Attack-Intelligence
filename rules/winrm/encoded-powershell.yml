@@ -1,0 +1,18 @@
+title: Encoded PowerShell command over WinRM
+id: 1095c585-67f5-40e6-abf4-8d102b15a990
+status: stable
+description: PowerShell launched with -EncodedCommand (Base64) through WinRM - used to hide the real command line.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: winrm, category: command}
+detection:
+  sel:
+    command|re: 'powershell(\.exe)?\b.*\s-e(c|nc|ncodedcommand)?\s+[a-z0-9+/=]{8,}'
+  condition: sel
+level: high
+tags: [attack.execution, attack.t1059.001, attack.defense_evasion, attack.t1027]
+tests:
+  match:
+    - {proto: winrm, event: command, command: 'powershell -encodedcommand RwBlAHQALQBQAHIAbwBjAGUAcwBzAA=='}
+  nomatch:
+    - {proto: winrm, event: command, command: 'whoami'}

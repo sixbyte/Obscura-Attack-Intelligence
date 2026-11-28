@@ -9,7 +9,9 @@
   {% if r.status != 'enabled' %}{{ status_form('enabled', 'Approve & enable' if r.status == 'proposed' else 'Enable', 'ok') }}{% endif %}
   {% if r.status == 'enabled' %}{{ status_form('disabled', 'Disable') }}{% endif %}
   {% if r.status == 'proposed' %}{{ status_form('rejected', 'Reject', 'bad') }}{% endif %}
-  <form method="post" action="/rules/{{ r.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="bad">Delete</button></form>
+  {% if r.source == 'official' %}<span class="badge-official">official · {{ r.path|vis }}</span> <a href="/rules/{{ r.id }}/copy">Copy as local rule</a>
+  {% else %}<form method="post" action="/rules/{{ r.id }}/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="bad">Delete</button></form>
+  <a href="/rules/{{ r.id }}/export">Contribute (export for a pull request)</a>{% endif %}
   <a href="/detections?rule={{ r.id }}">All detections ({{ r.hits }})</a>
 </div>
 <table class="kv">
@@ -17,7 +19,7 @@
   <tr><th>CVE</th><td>{% for c in (r.cves or '').split(',') if c %}<a class="cve" href="/cves#{{ c }}">{{ c }}</a> <a class="muted small" href="https://nvd.nist.gov/vuln/detail/{{ c }}" rel="noreferrer noopener" target="_blank">NVD ↗</a> {% else %}<span class="muted">none</span>{% endfor %}</td></tr>
   <tr><th>ATT&amp;CK</th><td>{{ (r.attack or '—')|replace(',', ', ') }}</td></tr>
   <tr><th>Service</th><td>{{ r.service }}</td></tr>
-  <tr><th>Source</th><td>{{ 'LLM via MCP' if r.source == 'mcp' else r.source }} · author {{ r.author|vis(100) }}</td></tr>
+  <tr><th>Source</th><td>{{ 'LLM via MCP' if r.source == 'mcp' else ('official (repository rules/)' if r.source == 'official' else r.source) }} · author {{ r.author|vis(100) }}</td></tr>
   <tr><th>Created / updated</th><td>{{ r.created|lt }} / {{ r.updated|lt }}</td></tr>
   <tr><th>Hits</th><td>{{ r.hits }} (last {{ r.last_hit|lt if r.last_hit else '—' }})</td></tr>
   {% if r.rationale %}<tr><th>Rationale</th><td>{{ r.rationale|vis(4000) }}</td></tr>{% endif %}
@@ -27,13 +29,14 @@
   <p>Backtest: {{ val.backtest.hits }} matches in {{ val.backtest.scanned }} in-scope events ({{ '%.1f'|format(val.backtest.ratio * 100) }}%), {{ val.backtest.distinct_ips }} IPs{% if val.backtest.noisy %} — <b>noisy</b>{% endif %}</p>
 </section>{% endif %}
 {% include "_rule_result.html" %}
-<section class="card"><h3>Rule (edit and save to update; detections are recomputed)</h3>
+{% if r.source == 'official' %}<section class="card"><h3>Rule (official — change it with a pull request, or disable it locally)</h3><pre>{{ r.yaml|vis }}</pre></section>
+{% else %}<section class="card"><h3>Rule (edit and save to update; detections are recomputed)</h3>
 <form method="post" action="/rules/{{ r.id }}/edit" class="ruleform">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <textarea name="yaml" rows="26" spellcheck="false">{{ draft }}</textarea>
   <input name="rationale" placeholder="Rationale" value="{{ r.rationale or '' }}" size="80">
   <div><button name="op" value="test">Validate &amp; backtest</button> <button name="op" value="save" class="ok">Save</button></div>
-</form></section>
+</form></section>{% endif %}
 <div class="cols">
 <section class="card"><h3>Top sources</h3><table class="grid"><tr><th>IP</th><th>Hits</th><th>Last</th></tr>
 {% for i in ips %}<tr><td><a href="/attacker?ip={{ i.src_ip|urlencode }}&amp;ssh=1"><code>{{ i.src_ip|vis }}</code></a></td><td>{{ i.n }}</td><td class="nw">{{ i.last|lt }}</td></tr>{% else %}<tr><td colspan="3" class="muted">No detections</td></tr>{% endfor %}</table></section>

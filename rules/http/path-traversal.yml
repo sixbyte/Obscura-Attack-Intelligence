@@ -1,0 +1,24 @@
+title: Path traversal to sensitive system files
+id: e2bfe84c-433f-4590-b912-88199f990aff
+status: stable
+description: Directory traversal sequences (plain or URL-encoded) aimed at well-known system files.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: http, category: request}
+detection:
+  traversal:
+    - path_decoded|contains: '../'
+    - query_decoded|contains: '../'
+    - path_decoded|contains: '..\'
+    - target|contains: '%2e%2e'
+  target_file:
+    - target|re: '(etc(/|%2f)passwd|win\.ini|boot\.ini|etc(/|%2f)shadow|proc(/|%2f)self(/|%2f)environ)'
+  condition: traversal and target_file
+level: high
+tags: [attack.initial_access, attack.t1190, attack.discovery, attack.t1083]
+tests:
+  match:
+    - {proto: http, event: request, method: GET, path: /cgi-bin/../../../../etc/passwd, target: /cgi-bin/../../../../etc/passwd}
+    - {proto: http, event: request, method: GET, path: /download, query: 'file=..%2f..%2fetc%2fpasswd', target: '/download?file=..%2f..%2fetc%2fpasswd'}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /docs/passwd-reset.html, target: /docs/passwd-reset.html}

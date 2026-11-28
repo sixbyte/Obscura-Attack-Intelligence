@@ -1,0 +1,21 @@
+title: SMB1-only negotiate (legacy / EternalBlue-style scanner)
+id: 3a7aade7-f4f7-4d91-a89d-42d9ae22b61b
+status: stable
+description: >
+  A client that offers only SMB1 dialects. Modern clients always offer SMB2+; SMB1-only negotiates come from
+  scanners and exploit tools for SMB1 flaws (e.g. MS17-010). Behavioural only - no CVE is asserted.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: smb, category: negotiate}
+detection:
+  sel:
+    smb_version: 1
+    upgrade: 'false'
+  condition: sel
+level: medium
+tags: [attack.discovery, attack.t1046]
+tests:
+  match:
+    - {proto: smb, event: negotiate, smb_version: 1, dialects: ['NT LM 0.12'], upgrade: false}
+  nomatch:
+    - {proto: smb, event: negotiate, smb_version: 1, dialects: ['NT LM 0.12', 'SMB 2.002', 'SMB 2.???'], upgrade: true}

@@ -160,6 +160,7 @@ services:
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro
+      - ./rules:/rules:ro             # official detection rules from the repository (reloaded on change)
       - admin-data:/data
     networks: [hp_admin]
     dns: [127.0.0.1]

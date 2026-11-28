@@ -1,0 +1,20 @@
+title: SSH authorized_keys persistence
+id: 1e8d9ec7-cc91-47ff-898a-991fcafcc0e5
+status: stable
+description: Commands that write an attacker key into authorized_keys to keep access.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: ssh, category: command}
+detection:
+  sel:
+    command|contains: .ssh/authorized_keys
+  write:
+    command|re: '(>>?|tee|cp |mv )'
+  condition: sel and write
+level: high
+tags: [attack.persistence, attack.t1098.004]
+tests:
+  match:
+    - {proto: ssh, event: command, command: 'echo "ssh-rsa AAAAB3NzaC1yc2E example" >> ~/.ssh/authorized_keys'}
+  nomatch:
+    - {proto: ssh, event: command, command: 'cat ~/.ssh/authorized_keys'}

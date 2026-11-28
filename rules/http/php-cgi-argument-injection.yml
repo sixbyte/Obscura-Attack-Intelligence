@@ -1,0 +1,20 @@
+title: PHP-CGI argument injection (allow_url_include / auto_prepend_file)
+id: 5ca89398-e19a-42bd-8e8c-97dfcfe8578f
+status: stable
+description: >
+  Query strings that pass -d options to php-cgi to enable allow_url_include and prepend php://input,
+  as used against CVE-2024-4577 (soft-hyphen variant) and the older CVE-2012-1823.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: http, category: request}
+detection:
+  sel:
+    query_decoded|contains|all: [allow_url_include, auto_prepend_file]
+  condition: sel
+level: high
+tags: [cve.2024-4577, cve.2012-1823, attack.initial_access, attack.t1190]
+tests:
+  match:
+    - {proto: http, event: request, method: POST, path: /php-cgi/php-cgi.exe, query: '%ADd+allow_url_include%3d1+%ADd+auto_prepend_file%3dphp://input'}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /index.php, query: page=1}

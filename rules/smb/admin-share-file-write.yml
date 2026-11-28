@@ -1,0 +1,19 @@
+title: File write attempt on an SMB administrative share
+id: 14cd824e-eb10-475d-bbca-c150ac2d1e35
+status: stable
+description: Opening files for writing on C$ or ADMIN$ - typical of PsExec-style remote execution and lateral tool transfer.
+author: obscura
+date: 2026-11-28
+logsource: {product: obscura, service: smb, category: create}
+detection:
+  sel:
+    share: [C$, ADMIN$]
+    write: 'true'
+  condition: sel
+level: high
+tags: [attack.lateral_movement, attack.t1021.002, attack.t1570]
+tests:
+  match:
+    - {proto: smb, event: create, share: ADMIN$, path: svcexec.exe, write: true}
+  nomatch:
+    - {proto: smb, event: create, share: IPC$, path: srvsvc, write: true}
