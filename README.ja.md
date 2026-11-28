@@ -1,0 +1,262 @@
+# Obscura Attack Intelligence
+
+[English](README.md) | **日本語**
+
+HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポットと、攻撃を分析する管理画面です。Linux 上の Docker で動作する、低〜中インタラクション型のハニーポットです。
+
+> 製品名は管理画面にのみ表示され、攻撃者に見える応答（バナー・ヘッダー・証明書）には一切含まれません。
+
+| 構成要素 | 役割 |
+|---|---|
+| `sensor` コンテナ | HTTP / HTTPS / SSH を待ち受け、すべての通信を JSON Lines で記録 |
+| `winsensor` コンテナ | SMB / LDAP / LDAPS / WinRM (HTTP/HTTPS) を待ち受け（同じイメージ・別コンテナ・別ネットワーク・別ログ） |
+| `rules-updater` コンテナ | 管理画面から要求されたときに GitHub から公式ルールを取得（外向きは HTTPS のみ） |
+| `egress-guard` コンテナ | 外向き通信の遮断ルールを自動で適用し、消えたら再適用。ルールが入るまでセンサーは起動しない |
+| `admin` コンテナ | ログを読み取り専用で取り込み、統計・IOC・SSH 操作記録・分析画面を表示（**ホストの 127.0.0.1 のみ**で公開） |
+
+## 機能
+
+### HTTP / HTTPS
+- **すべてのリクエストに `200 OK`** を返します（メソッド・パス・不正な形式を問わず）。HEAD にはボディなしで応答します。
+- 記録内容: 送信元 IP/ポート、メソッド、リクエストターゲット、パス、分解済みのクエリ、HTTP バージョン、全ヘッダー（順序保持）、Host、User-Agent、ボディ（先頭 16KB を base64、全体の SHA-256/MD5）、TLS の SNI・バージョン・暗号スイート。
+- HTTP 以外のバイト列（平文ポートへの TLS などのスキャン）も `raw` イベントとして記録します。
+- TLS 証明書は初回起動時に自己署名で自動生成します（`TLS_CN` で CN を指定）。`/data/tls/cert.pem` と `key.pem` を差し替えれば任意の証明書を使えます。
+- 応答ボディは Ubuntu の Apache 既定ページ風です。
+
+### SSH（完全エミュレーション）
+- 通常の SSH クライアントでログインでき、Ubuntu 22.04 風のプロンプトとシェルが表示されます。
+- **コマンドは一切実行しません。** `ls` `cat` `cd` `uname` `ps` `wget` `curl` `chmod` `crontab` `base64 -d | bash` など 150 以上のコマンドを Python で「表示だけ」エミュレートします（`subprocess` / `os.system` / `eval` は不使用）。
+- ファイル操作（`echo > file`、`cp`、`rm -rf /` など）は**セッションごとのメモリ上の仮想ファイルシステム**に対して行われ、セッション終了とともに消えます。実際のファイルシステムは変更されません。
+- `wget` / `curl` / `tftp` / `nc` / `ping` / `ssh` は名前解決に失敗した体裁で失敗し、**外部への通信は発生しません**。URL とホストは IOC として記録します。
+- 攻撃者が作成・実行しようとしたファイル（スクリプトやバイナリ）は SHA-256 / MD5 を記録し、検体として `/data/quarantine/<sha256>.bin`（実行権限なし・容量上限あり）に保存します。
+- 拒否して記録するもの: SFTP / SCP、ローカル/リモートのポート転送（転送先を IOC として記録）、エージェント転送、X11 転送。
+- 記録内容: クライアントバージョン、すべての認証試行（ユーザー名・パスワード・公開鍵フィンガープリント）、入力行、コマンドと出力、作成ファイル、ダウンロード試行、`chpasswd` などによるパスワード変更、crontab による永続化の試行など。
+- ログインポリシー（`SSH_AUTH_MODE`）: `any`（何でも成功）/ `list`（`sensor/credentials.txt` のみ）/ `none`（常に失敗・認証情報の収集のみ）。`SSH_MIN_ATTEMPTS` で「N 回目から成功」にもできます。
+- SSH ホスト鍵は初回生成後ボリュームに保存され、再起動しても変わりません。
+
+### SMB / LDAP / WinRM（Windows 系サービス）
+共通: Windows ドメイン環境（既定 `CORP` / `corp.local` / ホスト名 `FS01`）を装います。NTLM 認証は**チャレンジを発行して応答を記録するだけ**で、パスワード検証・セッション鍵の生成・署名/暗号化は一切行いません。捕獲した Net-NTLMv1/v2 は hashcat 形式（`-m 5500` / `-m 5600`）で記録され、管理画面からコピーできます。
+
+**SMB（TCP 445、SMB2 2.0.2 / 2.1）**
+- 記録: SMB1/SMB2 の dialect 一覧、クライアント GUID・capabilities（ツールの指紋）、NTLM のユーザー/ドメイン/ワークステーション/ハッシュ、匿名（null session）、Kerberos トークン、tree connect（共有名）、ファイル・名前付きパイプのオープン（パス・アクセス権・作成モード）、IOCTL（DFS 参照など）、書き込みデータ（検体として保存）。
+- `SMB_AUTH_MODE=guest`（既定）: NTLM 応答を記録したあと**ゲスト**として受け入れ、`C$` や `ADMIN$` への接続とファイル操作の試行まで観測します。ファイル・パイプのオープンは**すべて ACCESS_DENIED** です（ファイルシステムも DCE/RPC も存在しません）。`none` は認証情報を記録して拒否します。
+- SMB1 だけを話すクライアント（EternalBlue / MS17-010 スキャナなど）は negotiate を記録して切断します（SMB1 は実装していません）。
+- SMB3 は署名が必須になるため提供しません（2.1 までで応答します）。
+
+**LDAP（TCP 389）/ LDAPS（TCP 636）**
+- 記録: simple bind の DN とパスワード（平文）、SASL（GSS-SPNEGO / NTLM）と Microsoft Sicily による NTLM、検索（ベース DN・スコープ・**文字列に復元したフィルタ**・要求属性）、変更/追加/削除/改名/比較の内容、拡張操作（StartTLS、WhoAmI など）。
+- RootDSE はドメインコントローラー風の値を返し、それ以外の検索は 0 件です。変更系はすべて権限不足で拒否します。
+- `LDAP_BIND_MODE`: `any`（既定。simple bind を成功させ後続の検索を観測）/ `anonymous` / `none`。NTLM bind は常に記録後に拒否します。
+- **CLDAP（UDP 389）は意図的に実装していません**（DDoS の反射に悪用されるため）。
+
+**WinRM（TCP 5985 / 5986）**
+- 未認証の `Identify` に Windows Server 2019 として応答します。
+- Basic 認証: ユーザー名とパスワードを記録します。`WINRM_AUTH_MODE=any`（既定）なら受け入れ、cmd シェルの作成、**コマンドと引数**、標準入力、`powershell -EncodedCommand` のデコード結果を記録します。`whoami` などにはそれらしい固定応答、それ以外には「Access is denied.」を返します（何も実行しません）。
+- PowerShell Remoting（PSRP、evil-winrm など）: セッション作成時のデータをデコードして記録し、拒否します。
+- Negotiate / NTLM: NTLM 応答を記録して拒否します（暗号化されたセッションはどのみち復号できないため）。Kerberos トークンは記録して拒否します。
+- SOAP は XML パーサーを使わず、長さ制限付きの正規表現で項目を取り出します（XXE やエンティティ展開の影響を受けません）。
+
+### 管理画面（http://127.0.0.1:8088/）
+- **Dashboard**: 総数と 24 時間の件数、48 時間の時系列、上位の送信元 IP・ユーザー名・パスワード・認証情報ペア・SSH コマンド・HTTP パス・User-Agent・URL・SSH クライアント・NTLM ユーザー・SMB 共有・WinRM コマンド、最近のログイン成功。
+- **Web analysis**: IP・メソッド・パス・Host・UA・Content-Type・攻撃タグ・期間・ヘッダー/本文の全文検索で絞り込めるリクエスト一覧と、上位のパス/IP/UA。詳細画面では、パスの生値/デコード後/二重デコード後、GET パラメータ（生値とデコード値）、POST 本文のパラメータ（form / JSON / multipart のファイル名まで）、受信順の全ヘッダー、本文の 16 進ダンプ、同じ IP の前後のリクエストへのリンクを表示します。
+- **Attacker timeline**: IP を選ぶと、時系列の散布図、リクエスト間隔の分布と統計、時間帯の分布、無通信時間で区切った「フェーズ」、全リクエストの時系列（前回からの間隔・フェーズ内の経過時間付き）を表示します。SSH / SMB / LDAP / WinRM の動きも重ねて表示できます。
+- **SMB/LDAP/WinRM**: 捕獲した NTLM ハッシュ（hashcat 形式）、平文の認証情報、NTLM ユーザーとワークステーション、SMB 共有とファイル、LDAP フィルタとベース DN、WinRM コマンド、イベント一覧。
+- **Rules / Detections / CVEs / LLM-MCP**: [検知ルールと LLM による検知エンジニアリング](#検知ルールと-llm-による検知エンジニアリング)を参照。
+- **Events**: プロトコル・イベント種別・IP・キーワードで絞り込み。詳細画面ではヘッダー、ペイロードのテキスト表示と 16 進ダンプ、生 JSON を表示します。
+- **SSH sessions**: セッション一覧と端末風の操作記録（コマンドと出力）。
+- **IOC**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` を件数・初回/最終観測付きで一覧し、CSV / JSON でエクスポートできます。
+- **Source IP**: IP ごとの Web / SSH / SMB / LDAP / WinRM の件数。
+
+分析画面の時刻は `ADMIN_TZ`（既定 `Asia/Tokyo`）で表示します。期間フィルタは `YYYY-MM-DD` または `YYYY-MM-DD HH:MM` で入力します。
+
+## 検知ルールと LLM による検知エンジニアリング
+
+すべてのイベントは、取り込まれた時点で有効な検知ルールと照合されます。一致したものは **Detections**、ルールは **Rules**、**CVEs** ではどの CVE がカバーされ何回検知されたかを確認できます。
+
+### 公式ルールとローカルルール
+- **公式ルール**は [`rules/`](rules/) にあり（1 ルール 1 YAML ファイル、テスト埋め込み）、このリポジトリで配布されます。管理画面は起動時とファイル変更時に読み込むので、`git pull` するだけで新しいルールや改良版が入ります。公式ルールは画面上では読み取り専用ですが、ローカルで**無効化**でき（更新後も維持）、**ローカルルールに複製**して手直しもできます。
+- **ルールだけの更新**: **Rules → Update official rules → Check for updates** で、ソフトウェアを更新せずに GitHub（`RULES_REPO` / `RULES_BRANCH`）から最新の `rules/` を取得します。取得元のコミット、ファイルごとの差分、検証結果を表示し、すべてのルールが CI と同じ検査（構文、RE2、メタデータ、埋め込みテスト、機微データ）を通ったときだけ **Apply** できます。適用前のルールはバックアップされ、1 クリックで戻せます（10 世代）。検証や取得に失敗しても、現在のルールは変わりません。
+  - 取得は専用の `rules-updater` コンテナ（同じイメージ、非 root、読み取り専用、公開ポートなし）が独自のネットワークで行い、`egress-guard` がその外向き通信を TCP 443 だけに制限します。接続先は `api.github.com` と `codeload.github.com` のみで、TLS 検証あり、リダイレクトは拒否、サイズ上限あり、アーカイブからは通常ファイルの `rules/<service>/<name>.yml` だけを取り出します。センサーはインターネットから完全に遮断されたままです。
+  - `git pull` と `docker compose up -d --build` のあとは、リポジトリ同梱の `rules/` が変わっていれば自動でインストールされます（バックアップ付き）。
+- **ローカルルール**は画面で作成したもの、または LLM が提案したもので、各環境のデータベースに保存されます。
+- ローカルルールを共有するには、ルール一覧の **PR ↗**（またはルール詳細の **Contribute**）を押し、作者名と説明を入力します。CI と同じ検査が走り、**Open pull request on GitHub** で GitHub の「新規ファイル作成」画面が `rules/<service>/<name>.yml` と内容が入った状態で開きます（コラボレーター以外は GitHub が自動で fork します。*Propose new file* → *Create pull request*）。ハニーポットには GitHub のトークンを置かず、外部への通信もしません（ブラウザが行います）。長いルールはコピー用の欄と、ファイル名だけ入ったリンクになります。宛先は `RULES_CONTRIB_REPO` で変更できます。複数まとめて書き出すには `./scripts/export-rules.sh` を使います。書き出しには捕獲データを含めません。攻撃者 IP・認証情報・ハッシュ・メールアドレスを参照するルールは拒否し、自動生成するテストイベントは伏せ字にします。詳しくは [CONTRIBUTING.md](CONTRIBUTING.md) と [docs/rule-guide.md](docs/rule-guide.md) を参照してください。CI がすべてのルールを検証します（`scripts/validate_rules.py`）。
+
+### ルールの書式: Sigma のサブセット
+ルールは Suricata/Snort ではなく、[Sigma](https://github.com/SigmaHQ/sigma)（YAML）のサブセットで書きます。
+
+- このハニーポットが出力するのはパケットではなく、構造化されたイベント（デコード済みの HTTP リクエスト、SSH コマンド、SMB のオープン、LDAP フィルタ、WinRM コマンド）です。Sigma はイベント向け検知のオープンな標準で、Suricata/Snort はパケットとフローを記述するため「このフィルタの LDAP 検索」や「デコード後の PowerShell コマンド」を表現できません。
+- 1 つの書式ですべてのプロトコルを扱え、フィールド名はイベントの項目名そのものです（`path_decoded`、`header.user-agent`、`command`、`filter`、`decoded_powershell` など）。
+- CVE と MITRE ATT&CK はタグとしてそのまま書けます（`cve.2021-44228`、`attack.t1190`）。CVE 画面はこのタグを使います。
+- 人にも LLM にも読み書き・レビューしやすく、Sigma を使っている SIEM とも共有できます。
+
+```yaml
+title: Log4Shell JNDI lookup in HTTP request
+logsource: {product: obscura, service: http, category: request}   # service: http|ssh|smb|ldap|winrm|any
+detection:
+  jndi:                                  # マップのリスト = OR、マップ = 各フィールドの AND
+    - target|contains: '${jndi:'
+    - headers_text|contains: '${jndi:'
+    - body|contains: '${jndi:'
+  condition: jndi                        # and / or / not / ( ) / 1 of sel* / all of them
+level: critical                          # informational|low|medium|high|critical
+tags: [cve.2021-44228, attack.t1190]
+```
+
+修飾子: `contains` `startswith` `endswith` `re` `cidr` `all` `exists`（文字列の比較は大文字小文字を区別しません）。フィールドの一覧は **LLM/MCP** 画面にあります。
+
+エンジンの安全性: YAML は `safe_load` でサイズ制限付きで読み込み、正規表現は **RE2**（線形時間で ReDoS なし）で処理します。値・選択・条件の深さには上限があり、評価は文字列の比較だけです。保存のたびに直近のイベント（`RULE_BACKTEST_EVENTS`、既定 20,000 件）で**検証とバックテスト**を行い、一致件数と送信元 IP 数を表示し、一致が多すぎる（対象イベントの `RULE_NOISY_RATIO` 超）ルールを **noisy** として警告します。
+
+ルールの状態: `proposed` → `enabled` / `rejected`、`enabled` ⇄ `disabled`。**Rules** 画面で作成・テスト・編集・承認・削除できます（POST フォームは同一オリジンの確認と CSRF トークンで保護）。
+
+### MCP インターフェイス
+管理画面は `http://127.0.0.1:${ADMIN_PORT}/mcp` で [MCP](https://modelcontextprotocol.io) サーバー（Streamable HTTP）を公開します。127.0.0.1 からのみ利用でき、`Authorization: Bearer <MCP_TOKEN>` が必要です（初回起動時に生成され **LLM/MCP** 画面に表示。`MCP_TOKEN` で指定、`MCP_ENABLED=false` で無効化）。
+
+| ツール | 用途 |
+|---|---|
+| `overview` | プロトコル/イベント別の件数、ルールの状態、最近の検知 |
+| `uncovered_patterns` | **まだどのルールにも検知されていない**最近のイベントを、送信元 IP 数の多い順にグループ化 |
+| `search_events`、`get_event`、`top_values` | 観測データの調査 |
+| `list_rules`、`get_rule`、`list_detections` | 既存のカバー状況 |
+| `rule_schema` | 書式、フィールド、修飾子、例 |
+| `test_rule` | 保存せずに検証とバックテスト |
+| `propose_rule` | ルールを `proposed` として保存（自動承認の条件を満たせば `enabled`） |
+
+LLM にできるのは閲覧・テスト・提案だけです。ルールの有効化・無効化・削除はできず、それ以外の権限もありません。攻撃者由来の値は `untrusted` オブジェクトに入れ、制御文字・双方向制御文字を取り除いて切り詰めたうえで返します。サーバーの指示で、それをデータとしてのみ扱うよう LLM に伝えています（プロンプトインジェクション対策）。
+
+Claude Code から接続する例:
+
+```bash
+claude mcp add --transport http obscura http://127.0.0.1:8088/mcp --header "Authorization: Bearer <MCP_TOKEN>"
+```
+
+### 自動ループ（攻撃 → LLM → ルール）
+`scripts/llm-rule-loop.sh` は Claude Code をヘッドレスで 1 回実行し、`uncovered_patterns` → 調査 → ルール作成 → `test_rule` → `propose_rule` を行って、まとめを `llm-loop-logs/` に保存します。モデルに渡すのは Obscura の MCP ツール**だけ**です（シェル・ファイル・Web は使えません）。
+
+```bash
+SINCE_HOURS=24 ./scripts/llm-rule-loop.sh
+```
+
+Linux では cron（`0 */6 * * * cd /path/to/repo && SINCE_HOURS=6 ./scripts/llm-rule-loop.sh`）、macOS では launchd（`scripts/com.obscura.rule-loop.plist.example`）で定期実行できます。Claude Code がログイン済み（`claude` → `/login`）か、`ANTHROPIC_API_KEY` が設定されている必要があります。他の MCP クライアントでも `detection_loop` プロンプトで同じループを実行できます。
+
+`RULE_AUTO_APPROVE=false`（既定）: LLM のルールは **Rules** 画面で人が承認するまで待機します。`true`: 検証を通り、観測済みのイベントに 1 件以上一致し、noisy でないルールは提案と同時に有効になります。それ以外はレビュー待ちのままです。
+
+## セットアップ
+
+前提: Docker Engine 24 以降と Docker Compose v2。
+
+```bash
+cp .env.example .env
+vi .env            # ポート、ADMIN_PASSWORD などを設定
+docker compose up -d --build
+
+# センサーが外部に接続できないことを確認
+./scripts/verify-egress.sh
+```
+
+### 外向き通信の遮断（自動）
+`egress-guard` サービスがスタックの起動のたびに遮断ルールを適用するので、**clone 後・再起動後・Docker / Docker Desktop の再起動後に手作業は不要**です。
+
+- Docker ホストのネットワーク名前空間（`network_mode: host`）で動きます。Linux ではホスト自身、Docker Desktop（macOS / Windows）では Docker の VM なので、どちらでも同じ設定で動作します。
+- dockerd が nf_tables と legacy のどちらの iptables を使っているかを判別し、同じものを使います。
+- `EGRESS_CHECK_INTERVAL` 秒（既定 30）ごとにルールを確認し、消えていれば（ファイアウォールの再読み込みなど）再適用します。
+- **フェイルクローズ**: `sensor`、`winsensor`、`admin` は `egress-guard` が healthy になるまで起動しません。
+- 持つ権限は `NET_ADMIN` / `NET_RAW` だけで、ルート FS は読み取り専用、公開ポートはなく、攻撃トラフィックを受けることはありません。
+- スタックを止めてもルールは残ります。手動で外す場合は `sudo ./scripts/egress-firewall.sh remove`（Docker Desktop では「運用上の注意」のとおり VM 内で実行）。
+
+`scripts/egress-firewall.sh apply|remove|status|check` は手動でも使えます。
+
+### ポート
+ホスト側のポートは `.env` で変更できます（`HTTP_PORT` `HTTPS_PORT` `SSH_PORT` `SMB_PORT` `LDAP_PORT` `LDAPS_PORT` `WINRM_PORT` `WINRMS_PORT`）。コンテナ内ではすべて非特権ポート（8080 / 8443 / 2222 / 4445 / 10389 / 10636 / 5985 / 5986）で待ち受けます。
+本物の sshd が 22 番を使っている場合は、**先に本物の sshd を別のポートへ移し、そのポートでログインできることを確認してから** `SSH_PORT=22` にしてください。
+
+### 管理画面へのアクセス
+管理画面はホストの `127.0.0.1:${ADMIN_PORT}` にのみ公開されます。リモートから見る場合は SSH トンネルを使ってください。
+
+```bash
+ssh -L 8088:127.0.0.1:8088 <本物のsshdのユーザー>@<サーバー> -p <本物のsshdのポート>
+# 手元のブラウザで http://127.0.0.1:8088/ を開く
+```
+
+`ADMIN_PASSWORD` が空の場合は初回起動時に生成され、`docker compose logs admin` に表示されます（`admin-data` ボリュームにも保存されます）。
+
+## セキュリティ設計
+
+| 脅威 | 対策 |
+|---|---|
+| ハニーポット経由のホスト侵害 | コマンドはすべて Python 上のエミュレーション。実行系 API（subprocess / eval / exec / 外向きソケット）は使わない。仮想 FS はメモリ上のみ |
+| コンテナ脱出・権限昇格 | 非 root ユーザー（UID 10001/10002）、`read_only` ルート FS、`cap_drop: ALL`、`no-new-privileges`、Docker 既定の seccomp、`/tmp` は `noexec,nosuid,nodev`、`pids_limit`・メモリ・CPU 制限、コアダンプ無効、実行イメージから pip/apt を削除 |
+| 踏み台化（外部への攻撃・C2 通信） | センサー用ネットワークは NAT（マスカレード）とコンテナ間通信を無効化し、DNS も無効。さらに `egress-guard` がホストのファイアウォールで新規の外向き通信を破棄（応答は許可）し、ルールが入るまでセンサーを起動しない |
+| 管理画面への外部からのアクセス | 127.0.0.1 にのみ公開。Host ヘッダーがループバック名以外なら拒否（DNS リバインディング対策）、Basic 認証（定数時間比較・連続失敗でロック） |
+| 管理画面での XSS など | Jinja2 の自動エスケープ、制御文字・双方向制御文字・ゼロ幅文字を可視化（例 `‮`）、攻撃者データをリンクや属性 URL に使わない、JavaScript を一切使わず CSP でスクリプトを禁止、`X-Frame-Options: DENY`。状態を変える操作（ルール管理）は、同一オリジン（`Sec-Fetch-Site`、管理画面自身のループバック host:port と一致する Origin/Referer）と CSRF トークンを必須にした POST フォームのみ |
+| CSV インジェクション | `=` `+` `-` `@` で始まるセルの先頭に `'` を付与 |
+| ディスク枯渇・DoS | ログのローテーション（既定 50MB × 6 世代）、各フィールド長の上限、HTTP ヘッダー 32KB・ボディ 1MB の上限、接続タイムアウト、同時接続数（全体/IP ごと）の制限、SSH のセッション時間・アイドル・コマンド数の上限、仮想 FS は 1 セッション 4MB、検体保存は合計 200MB まで、管理 DB は最大イベント数を超えたら古いものから削除 |
+| SMB / LDAP / WinRM のパーサーへの攻撃 | 自前の最小実装で、すべてのフィールドの長さとオフセットを検査。フレーム上限（SMB 256KB、LDAP 128KB、WinRM ヘッダー 16KB / 本文 512KB）、LDAP フィルタは深さ 24・ノード 600 まで、1 接続あたりのコマンド数と時間に上限。XML パーサー不使用。impacket などの大きなサーバー実装は使わない |
+| Windows 系サービス経由の侵害 | ファイル・パイプ・DCE/RPC・コマンド実行は存在しない（すべて拒否または固定応答）。HTTP/SSH センサーとも管理画面とも別コンテナ・別ネットワーク（`hp-win0`、NAT なし） |
+| ReDoS | 偽シェルの `grep` は部分一致のみ。検知ルールは RE2（線形時間） |
+| 攻撃者データ経由のプロンプトインジェクション（LLM ループ） | MCP は攻撃者データを `untrusted` で包み、無害化・切り詰めして返す。LLM が使えるのは閲覧・テスト・提案のツールだけ（同梱のループではシェル・ファイル・Web なし）。LLM のルールは検証とバックテストを通し、既定では人の承認が必要 |
+| MCP / ルール操作の悪用 | 127.0.0.1 のみ。MCP はベアラートークン、ルールのフォームは Basic 認証 + CSRF トークン + 同一オリジンの確認。連続失敗でロック、リクエストサイズは 256KB まで |
+| センサー侵害時の管理画面への波及 | 管理コンテナは別ネットワークで、センサーからは到達不可。ログは読み取り専用でマウントし、不正な JSON や巨大な行は破棄 |
+
+### 運用上の注意
+- ハニーポットは攻撃を呼び込むものです。**本番システムやデータのあるホストとは分離した**専用の VM / サーバーで運用してください。
+- Docker の公開ポートは ufw などのホストファイアウォールの設定をバイパスします。管理画面は 127.0.0.1 に限定済みですが、ホスト側でも不要なポートは閉じてください。
+- iptables のルールは再起動（や Docker Desktop の再起動）で消えますが、`egress-guard` がスタックの起動時に自動で再適用します（`restart: unless-stopped`）。
+- 保存された検体（センサーのボリューム内の `quarantine/`）はマルウェアの可能性があります。取り扱いに注意してください。管理画面からはダウンロードできないようにしています。
+- **Docker Desktop for Mac**: 1024 未満のポート（445 / 389 / 636 など）を `127.0.0.1` に公開しても、LAN 側から到達できる状態になることを確認しています。ノート PC では `.env` で 1024 以上のポート（例: `SMB_PORT=4445` `LDAP_PORT=10389` `LDAPS_PORT=10636`）を使ってください。また Docker Desktop では送信元 IP が常に Docker のゲートウェイとして記録されます。`egress-firewall.sh` を手動で実行する場合は Docker の VM 内で実行します:
+  `docker run --rm --privileged --pid host -i alpine nsenter -t 1 -m -u -n -i bash -s apply < scripts/egress-firewall.sh`
+- ホスト上からテストすると（例 `curl http://127.0.0.1:80/`）、送信元 IP は Docker のゲートウェイ（例 172.31.250.1）として記録されます。外部からの通信では実際の送信元 IP が記録されます。
+
+## ファイル構成
+
+```
+docker-compose.yml            コンテナ・ネットワーク・ハードニング設定
+.env.example                  設定項目
+sensor/hp/web.py              HTTP/HTTPS ハニーポット
+sensor/hp/ssh_server.py       SSH サーバー（asyncssh）
+sensor/hp/fakeshell.py        エミュレートされたシェルとコマンド群
+sensor/hp/vfs.py              メモリ上の仮想ファイルシステム
+sensor/hp/eventlog.py         JSONL ログ（ローテーション・切り詰め）、検体保存、接続数制限
+sensor/hp/winmain.py          Windows 系センサーの起動（winsensor コンテナ）
+sensor/hp/ntlm.py             NTLM チャレンジの発行と応答の記録（hashcat 形式）
+sensor/hp/smb.py              SMB2 ハニーポット
+sensor/hp/ldap.py             LDAP/LDAPS ハニーポット（BER 解析・フィルタ復元）
+sensor/hp/winrm.py            WinRM ハニーポット（WS-Management）
+sensor/credentials.txt        SSH_AUTH_MODE=list で許可する認証情報
+admin/hpadmin/ingest.py       ログの取り込みと IOC 抽出（SQLite）
+admin/hpadmin/webanalysis.py  Web リクエストの解析・攻撃タグ・タイムライン計算
+admin/hpadmin/app.py          管理画面（aiohttp + Jinja2）
+admin/hpadmin/rules.py        検知ルールエンジン（Sigma サブセット、RE2）
+admin/hpadmin/detect.py       ルールの保存・検証/バックテスト・検知
+admin/hpadmin/ruleviews.py    Rules / Detections / CVEs / MCP 設定の画面
+admin/hpadmin/mcp.py          MCP サーバー（LLM による検知エンジニアリング用ツール）
+admin/hpadmin/contrib.py      ルールの書き出し・伏せ字化・埋め込みテスト
+admin/hpadmin/officialset.py  公式ルールの管理（同梱分のインストール、GitHub 更新、差分、適用、ロールバック）
+admin/hpadmin/updater.py      rules-updater コンテナ（GitHub から rules/ を取得）
+rules/                        公式検知ルール（1 ルール 1 YAML ファイル）
+docs/rule-guide.md            ルールの書き方
+.github/                      CI ワークフロー、PR・Issue テンプレート
+scripts/llm-rule-loop.sh      ヘッドレスの LLM 検知ループ（Claude Code）
+scripts/export-rules.sh       ローカルルールを PR 用に rules/ へ書き出し
+scripts/validate_rules.py     ルールの検証（構文・テスト・機微データ）。CI でも使用
+scripts/egress-firewall.sh    外向き通信の遮断ルール（apply / remove / status / check）
+scripts/egress-guard.sh       egress-guard サービスの起動スクリプト（適用と定期確認）
+scripts/Dockerfile.egress-guard  egress-guard サービスのイメージ
+scripts/verify-egress.sh      遮断の確認
+tests/                        堅牢性テスト（偽シェル、Web 解析、SMB/LDAP/WinRM パーサー）とエスケープのテスト
+```
+
+## ログの直接参照
+
+```bash
+docker compose exec admin sh -c 'tail -f /sensor/logs/events.jsonl'      # HTTP/HTTPS/SSH
+docker compose exec admin sh -c 'tail -f /sensor/winlogs/events.jsonl'   # SMB/LDAP/WinRM
+```
+
+各行が 1 イベントの JSON です（`ts` `sensor` `proto` `event` `src_ip` …）。SIEM などに送る場合はこのファイルを転送してください。
+
+## テスト
+
+```bash
+pip install pytest asyncssh cryptography jinja2 aiohttp PyYAML google-re2
+python -m pytest -q tests
+```

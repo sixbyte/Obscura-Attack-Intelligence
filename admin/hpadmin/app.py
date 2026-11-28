@@ -22,6 +22,7 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import sys
 import threading
@@ -133,7 +134,8 @@ def localtime(v, with_ms: bool = False) -> str:
 
 
 def parse_local(v: str) -> str:
-    """'YYYY-MM-DDTHH:MM' in ADMIN_TZ (datetime-local input) -> UTC ISO prefix, or ''."""
+    """'YYYY-MM-DD[ HH:MM[:SS]]' (also 'T' or '/' separators) in ADMIN_TZ -> UTC ISO prefix, or ''."""
+    v = (v or "").strip().replace("/", "-")
     if not v:
         return ""
     try:
@@ -143,6 +145,14 @@ def parse_local(v: str) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=TZ)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def parse_local_end(v: str) -> str:
+    """Upper bound for a 'To' filter: a bare date means the whole day (until 23:59:59)."""
+    v = (v or "").strip().replace("/", "-")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return parse_local(v + " 23:59:59")
+    return parse_local(v)
 
 
 def _lane(method: str) -> str:
@@ -538,7 +548,7 @@ class Views:
             where.append("(',' || w.tags || ',') LIKE ?"); args.append(f"%,{f['tag']},%")
         if f["q"]:
             where.append("w.id IN (SELECT id FROM events WHERE raw LIKE ? ESCAPE '\\')"); args.append(_like(f["q"]))
-        lo, hi = parse_local(f["from"]), parse_local(f["to"])
+        lo, hi = parse_local(f["from"]), parse_local_end(f["to"])
         if lo:
             where.append("w.ts>=?"); args.append(lo)
         if hi:
@@ -628,7 +638,7 @@ class Views:
         f = {"ip": ip, "gap": str(gap_min), "ssh": "1" if with_ssh else "", "from": request.query.get("from", "")[:20],
              "to": request.query.get("to", "")[:20], "path": request.query.get("path", "")[:300]}
         where, args = ["ip=?"], [ip]
-        lo, hi = parse_local(f["from"]), parse_local(f["to"])
+        lo, hi = parse_local(f["from"]), parse_local_end(f["to"])
         if lo:
             where.append("ts>=?"); args.append(lo)
         if hi:

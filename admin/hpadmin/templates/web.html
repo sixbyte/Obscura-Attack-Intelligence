@@ -28,8 +28,8 @@
   <select name="tag"><option value="">Attack tag: all</option>
     {% for t in tag_names %}<option value="{{ t }}" {{ 'selected' if f.tag == t else '' }}>{{ t }}</option>{% endfor %}</select>
   <input name="q" placeholder="Full-text search incl. headers/body" value="{{ f.q }}">
-  <label>From <input type="datetime-local" name="from" value="{{ f['from'] }}"></label>
-  <label>to <input type="datetime-local" name="to" value="{{ f.to }}"></label>
+  <label>From <input type="text" name="from" value="{{ f['from'] }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})"></label>
+  <label>To <input type="text" name="to" value="{{ f.to }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})"> <small class="muted">{{ tz_label }}</small></label>
   <button>Filter</button> <a href="/web">Clear</a>
   {% if f.ip %}<a class="btn" href="/attacker?ip={{ f.ip|urlencode }}">Timeline for this source →</a>{% endif %}
 </form>

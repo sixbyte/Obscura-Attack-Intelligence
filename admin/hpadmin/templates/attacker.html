@@ -12,8 +12,8 @@
 <h2>Attacker timeline <code>{{ ip|vis }}</code> <small>times in {{ tz_label }}</small></h2>
 <form class="filters" method="get" action="/attacker">
   <input name="ip" value="{{ ip }}" size="18">
-  <label>From <input type="datetime-local" name="from" value="{{ f['from'] }}"></label>
-  <label>to <input type="datetime-local" name="to" value="{{ f.to }}"></label>
+  <label>From <input type="text" name="from" value="{{ f['from'] }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})"></label>
+  <label>To <input type="text" name="to" value="{{ f.to }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})"> <small class="muted">{{ tz_label }}</small></label>
   <input name="path" placeholder="Filter by path" value="{{ f.path }}">
   <label>Phase split (idle) <input type="number" name="gap" min="1" max="10080" value="{{ f.gap }}" style="width:5em"> min</label>
   <label><input type="checkbox" name="ssh" value="1" {{ 'checked' if f.ssh else '' }}> Overlay SSH / SMB / LDAP / WinRM</label>

@@ -49,4 +49,4 @@ Rules should describe the **technique** (paths, parameters, command patterns), n
 ## Code contributions
 
 - Run `python -m pytest -q tests` and keep the security properties described in the README (nothing executed, bounded parsing, escaped output).
-- All repository text is in English.
+- All repository text is in English (README.ja.md is the Japanese translation of README.md; please keep both in sync when you change the README).

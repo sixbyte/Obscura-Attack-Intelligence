@@ -1,5 +1,7 @@
 # Obscura Attack Intelligence
 
+**English** | [日本語](README.ja.md)
+
 A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM, plus an admin UI for analysing them. It is a low-to-medium interaction honeypot that runs with Docker on Linux.
 
 > The product name appears only in the admin UI. It is never included in anything an attacker can see (banners, headers, certificates).
@@ -65,7 +67,7 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - **IOCs**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` with counts and first/last seen, exportable as CSV / JSON.
 - **Source IPs**: per-IP counts for Web / SSH / SMB / LDAP / WinRM.
 
-Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`).
+Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`). Time-range filters take `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
 
 ## Detection rules and LLM-assisted detection engineering
 
@@ -185,7 +187,7 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 | Container escape / privilege escalation | Non-root users (UID 10001/10002), `read_only` root FS, `cap_drop: ALL`, `no-new-privileges`, Docker default seccomp, `/tmp` mounted `noexec,nosuid,nodev`, `pids_limit`, memory and CPU limits, core dumps disabled, pip/apt removed from the runtime image |
 | Being used as a pivot (outbound attacks, C2) | Sensor networks have NAT (masquerade) and inter-container traffic disabled, and DNS disabled. The `egress-guard` service additionally drops new outbound connections in the host firewall (replies are allowed) and the sensors only start once those rules exist |
 | External access to the admin UI | Published on 127.0.0.1 only. Requests whose Host header is not a loopback name are rejected (DNS rebinding), Basic auth with constant-time comparison and lockout after repeated failures |
-| XSS etc. in the admin UI | Jinja2 autoescaping; control, bidi and zero-width characters are made visible (e.g. `‮`); attacker data is never used as a link or attribute URL; no JavaScript at all and a CSP that forbids scripts; `X-Frame-Options: DENY`; GET/HEAD only (no state changes, so no CSRF surface) |
+| XSS etc. in the admin UI | Jinja2 autoescaping; control, bidi and zero-width characters are made visible (e.g. `‮`); attacker data is never used as a link or attribute URL; no JavaScript at all and a CSP that forbids scripts; `X-Frame-Options: DENY`; the only state-changing requests (rule management) are POST forms that must be same-origin (`Sec-Fetch-Site`, Origin/Referer matching the admin's own loopback host:port) and carry a CSRF token |
 | CSV injection | Cells starting with `=` `+` `-` `@` are prefixed with `'` |
 | Disk exhaustion / DoS | Log rotation (default 50 MB × 6), per-field length caps, HTTP header 32 KB / body 1 MB caps, connection timeouts, concurrent connection limits (global and per IP), SSH session / idle / command limits, virtual FS 4 MB per session, samples capped at 200 MB total, admin DB pruned beyond the maximum event count |
 | Parser attacks on SMB / LDAP / WinRM | Minimal in-house implementations with length/offset checks on every field. Frame caps (SMB 256 KB, LDAP 128 KB, WinRM header 16 KB / body 512 KB), LDAP filters limited to depth 24 and 600 nodes, per-connection command and time limits, no XML parser, no large server stacks such as impacket |
@@ -255,6 +257,6 @@ Each line is one JSON event (`ts` `sensor` `proto` `event` `src_ip` …). Forwar
 ## Tests
 
 ```bash
-pip install pytest asyncssh cryptography jinja2 aiohttp
+pip install pytest asyncssh cryptography jinja2 aiohttp PyYAML google-re2
 python -m pytest -q tests
 ```
