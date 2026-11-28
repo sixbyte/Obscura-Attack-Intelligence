@@ -8,6 +8,7 @@ A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM
 |---|---|
 | `sensor` container | Listens on HTTP / HTTPS / SSH and records every interaction as JSON Lines |
 | `winsensor` container | Listens on SMB / LDAP / LDAPS / WinRM (HTTP/HTTPS) — same image, separate container, network and log |
+| `egress-guard` container | Applies the egress firewall rules automatically and re-applies them if they disappear; the sensors start only after the rules are in place |
 | `admin` container | Ingests the logs read-only and shows statistics, IOCs, SSH transcripts and analysis views (published on **host 127.0.0.1 only**) |
 
 ## Features
@@ -73,11 +74,21 @@ cp .env.example .env
 vi .env            # set ports, ADMIN_PASSWORD etc.
 docker compose up -d --build
 
-# add the egress-blocking firewall rules (recommended, needs root)
-sudo ./scripts/egress-firewall.sh apply
-# confirm egress is blocked
+# confirm the sensors cannot reach the outside
 ./scripts/verify-egress.sh
 ```
+
+### Egress blocking (automatic)
+The `egress-guard` service applies the egress rules every time the stack starts, so **no manual step is needed after cloning, rebooting or restarting Docker / Docker Desktop**.
+
+- It runs in the Docker host's network namespace (`network_mode: host`). On Linux that is the host itself; on Docker Desktop (macOS / Windows) it is the Docker VM, so the same setup works everywhere.
+- It detects whether dockerd uses the nf_tables or the legacy iptables backend and uses the same one.
+- It checks the rules every `EGRESS_CHECK_INTERVAL` seconds (default 30) and re-applies them if they were removed (e.g. by a firewall reload).
+- **Fail closed**: `sensor`, `winsensor` and `admin` depend on `egress-guard` being healthy, so they do not start until the rules are in place.
+- It only has `NET_ADMIN` / `NET_RAW`, a read-only root filesystem and no published ports; it never receives attacker traffic.
+- Stopping the stack leaves the rules in place. To remove them manually: `sudo ./scripts/egress-firewall.sh remove` (on Docker Desktop, run it inside the VM as shown under Operational notes).
+
+`scripts/egress-firewall.sh apply|remove|status|check` can still be used by hand.
 
 ### Ports
 Host ports are configurable in `.env` (`HTTP_PORT` `HTTPS_PORT` `SSH_PORT` `SMB_PORT` `LDAP_PORT` `LDAPS_PORT` `WINRM_PORT` `WINRMS_PORT`). Inside the containers everything listens on unprivileged ports (8080 / 8443 / 2222 / 4445 / 10389 / 10636 / 5985 / 5986).
@@ -99,7 +110,7 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 |---|---|
 | Host compromise through the honeypot | All commands are emulated in Python. No execution APIs (subprocess / eval / exec / outbound sockets). The virtual FS lives in memory only |
 | Container escape / privilege escalation | Non-root users (UID 10001/10002), `read_only` root FS, `cap_drop: ALL`, `no-new-privileges`, Docker default seccomp, `/tmp` mounted `noexec,nosuid,nodev`, `pids_limit`, memory and CPU limits, core dumps disabled, pip/apt removed from the runtime image |
-| Being used as a pivot (outbound attacks, C2) | Sensor networks have NAT (masquerade) and inter-container traffic disabled, and DNS disabled. `egress-firewall.sh` additionally drops new outbound connections in the host firewall (replies are allowed) |
+| Being used as a pivot (outbound attacks, C2) | Sensor networks have NAT (masquerade) and inter-container traffic disabled, and DNS disabled. The `egress-guard` service additionally drops new outbound connections in the host firewall (replies are allowed) and the sensors only start once those rules exist |
 | External access to the admin UI | Published on 127.0.0.1 only. Requests whose Host header is not a loopback name are rejected (DNS rebinding), Basic auth with constant-time comparison and lockout after repeated failures |
 | XSS etc. in the admin UI | Jinja2 autoescaping; control, bidi and zero-width characters are made visible (e.g. `‮`); attacker data is never used as a link or attribute URL; no JavaScript at all and a CSP that forbids scripts; `X-Frame-Options: DENY`; GET/HEAD only (no state changes, so no CSRF surface) |
 | CSV injection | Cells starting with `=` `+` `-` `@` are prefixed with `'` |
@@ -112,9 +123,9 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 ### Operational notes
 - A honeypot invites attacks. Run it on a dedicated VM / server **separated from production systems and data**.
 - Docker-published ports bypass host firewalls such as ufw. The admin UI is limited to 127.0.0.1, but close unneeded ports on the host as well.
-- iptables rules are lost on reboot. Persist them (e.g. `iptables-persistent`) or run `egress-firewall.sh apply` from a startup script.
+- iptables rules are lost on reboot (and when Docker Desktop restarts); `egress-guard` re-applies them automatically when the stack starts (`restart: unless-stopped`).
 - Stored samples (`quarantine/` in the sensor volumes) may be malware. Handle them with care. The admin UI deliberately offers no way to download them.
-- **Docker Desktop for Mac**: ports below 1024 (445 / 389 / 636 …) published on `127.0.0.1` were observed to be reachable from the LAN. On a laptop use host ports ≥ 1024 in `.env` (e.g. `SMB_PORT=4445` `LDAP_PORT=10389` `LDAPS_PORT=10636`). Docker Desktop also records every source IP as the Docker gateway, and `egress-firewall.sh` must be run inside the Docker VM:
+- **Docker Desktop for Mac**: ports below 1024 (445 / 389 / 636 …) published on `127.0.0.1` were observed to be reachable from the LAN. On a laptop use host ports ≥ 1024 in `.env` (e.g. `SMB_PORT=4445` `LDAP_PORT=10389` `LDAPS_PORT=10636`). Docker Desktop also records every source IP as the Docker gateway. To run `egress-firewall.sh` by hand, run it inside the Docker VM:
   `docker run --rm --privileged --pid host -i alpine nsenter -t 1 -m -u -n -i bash -s apply < scripts/egress-firewall.sh`
 - When testing from the host itself (e.g. `curl http://127.0.0.1:80/`) the source IP is recorded as the Docker gateway (e.g. 172.31.250.1). Traffic from outside records the real source IP.
 
@@ -137,7 +148,9 @@ sensor/credentials.txt        credentials accepted when SSH_AUTH_MODE=list
 admin/hpadmin/ingest.py       log ingestion and IOC extraction (SQLite)
 admin/hpadmin/webanalysis.py  web request parsing, attack tags, timeline maths
 admin/hpadmin/app.py          admin UI (aiohttp + Jinja2)
-scripts/egress-firewall.sh    egress-blocking firewall rules
+scripts/egress-firewall.sh    egress-blocking firewall rules (apply / remove / status / check)
+scripts/egress-guard.sh       entry point of the egress-guard service (apply + periodic re-check)
+scripts/Dockerfile.egress-guard  image for the egress-guard service
 scripts/verify-egress.sh      egress check
 tests/                        robustness tests (fake shell, web analysis, SMB/LDAP/WinRM parsers) and escaping tests
 ```

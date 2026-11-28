@@ -21,6 +21,38 @@ x-hardening: &hardening
     options: { max-size: "10m", max-file: "3" }
 
 services:
+  # Owns the egress firewall rules (drops NEW outbound connections from the honeypot bridges).
+  # Runs in the Docker host's network namespace - on Docker Desktop that is the Docker VM -
+  # so the same setup works on Linux and macOS. The sensors start only after the rules are in place.
+  egress-guard:
+    build:
+      context: ./scripts
+      dockerfile: Dockerfile.egress-guard
+    image: honeypot-egress-guard:local
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    tmpfs:
+      - /run:size=1m,mode=0755
+      - /tmp:size=1m,mode=1777,noexec,nosuid,nodev
+    environment:
+      EGRESS_CHECK_INTERVAL: ${EGRESS_CHECK_INTERVAL:-30}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/egress-firewall.sh", "check"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+
   sensor:
     <<: *hardening
     build: ./sensor
@@ -55,6 +87,8 @@ services:
       - sensor-logs:/data/logs     # event log (JSONL)
     networks: [hp_sensor]
     dns: [127.0.0.1]               # no name resolution (also blocks DNS-based egress)
+    depends_on:
+      egress-guard: { condition: service_healthy }   # fail closed: no sensor without egress rules
 
   # SMB / LDAP / WinRM: isolated container, network and log (same image as the sensor)
   winsensor:
@@ -96,7 +130,9 @@ services:
       - win-logs:/data/logs
     networks: [hp_win]
     dns: [127.0.0.1]
-    depends_on: [sensor]   # the image is built by the sensor service
+    depends_on:
+      sensor: { condition: service_started }         # the image is built by the sensor service
+      egress-guard: { condition: service_healthy }
 
   admin:
     <<: *hardening
@@ -119,7 +155,10 @@ services:
       - admin-data:/data
     networks: [hp_admin]
     dns: [127.0.0.1]
-    depends_on: [sensor, winsensor]
+    depends_on:
+      sensor: { condition: service_started }
+      winsensor: { condition: service_started }
+      egress-guard: { condition: service_healthy }
 
 volumes:
   sensor-data:
