@@ -11,7 +11,7 @@ from aiohttp import web
 
 import yaml
 
-from . import contrib, detect, officialset
+from . import contrib, detect, officialset, settings
 from .rules import LEVELS, TEMPLATE, RuleError, dump_rule
 
 PAGE = 50
@@ -28,6 +28,7 @@ class RuleViews:
         self.lock = lock
         self.rw = sqlite3.connect(store.db_path, check_same_thread=False, timeout=30)
         self.rw.row_factory = sqlite3.Row
+        self.db_path = store.db_path
         self.mcp_info = mcp_info
 
     def q(self, sql, args=()):
@@ -52,6 +53,9 @@ class RuleViews:
             web.get("/detections", self.detections),
             web.get("/cves", self.cves),
             web.get("/mcp-setup", self.mcp_setup),
+            web.get("/settings", self.settings_page),
+            web.post("/settings", self.settings_post),
+            web.post("/settings/purge", self.settings_purge),
         ]
 
     # ----------------------------------------------------------------- list
@@ -291,3 +295,46 @@ def contrib_pr_link(x: dict) -> dict:
     if len(full) <= CONTRIB_URL_MAX:
         return {"ok": True, "url": full, "prefilled": True, "repo": repo}
     return {"ok": True, "url": short, "prefilled": False, "repo": repo}
+
+
+# --------------------------------------------------------------- settings
+async def _settings_page(self, request: web.Request, errors: list | None = None, saved: bool = False):
+    one = lambda sql: self.rw.execute(sql).fetchone()[0]  # noqa: E731
+    stats = {
+        "events": one("SELECT COUNT(*) FROM events"), "oldest": one("SELECT MIN(ts) FROM events") or "",
+        "newest": one("SELECT MAX(ts) FROM events") or "", "detections": one("SELECT COUNT(*) FROM detections"),
+        "iocs": one("SELECT COUNT(*) FROM iocs"),
+    }
+    try:
+        stats["db_mb"] = round(os.path.getsize(self.db_path) / 1048576, 1)
+    except OSError:
+        stats["db_mb"] = 0
+    return self.v.render("settings.html", retention=settings.get(self.rw, "retention_days"),
+                         dash=settings.get(self.rw, "dashboard_range"), ranges=settings.RANGES,
+                         last=settings.get_state(self.rw, "last_purge"), stats=stats, errors=errors or [],
+                         saved=saved or request.query.get("saved") == "1",
+                         purge_pending=bool(self.rw.execute("SELECT 1 FROM state WHERE k='purge_request'").fetchone()),
+                         max_days=settings.MAX_RETENTION_DAYS, nav="settings")
+
+
+async def _settings_post(self, request: web.Request):
+    form = await request.post()
+    values, errs = settings.validate(form)
+    if errs:
+        return await self.settings_page(request, errs)
+    with self.lock:
+        for k, v in values.items():
+            settings.put(self.rw, k, v)
+        settings.put_state(self.rw, "purge_request", {"by": "settings"})  # apply the new retention right away
+    raise web.HTTPSeeOther("/settings?saved=1")
+
+
+async def _settings_purge(self, request: web.Request):
+    with self.lock:
+        settings.put_state(self.rw, "purge_request", {"by": "button"})
+    raise web.HTTPSeeOther("/settings")
+
+
+RuleViews.settings_page = _settings_page
+RuleViews.settings_post = _settings_post
+RuleViews.settings_purge = _settings_purge

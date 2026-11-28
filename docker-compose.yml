@@ -148,7 +148,7 @@ services:
     environment:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-2000000}
+      ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-0}
       ADMIN_PUBLIC_PORT: ${ADMIN_PORT:-8088}
       ADMIN_TZ: ${ADMIN_TZ:-Asia/Tokyo}
       # LLM detection engineering over MCP (POST /mcp, bearer token)

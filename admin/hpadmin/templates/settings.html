@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Settings</h2>
+{% if saved %}<div class="card okbox">Saved. The retention cleanup runs now with the new setting.</div>{% endif %}
+{% for e in errors %}<div class="warn">{{ e }}</div>{% endfor %}
+<form method="post" action="/settings" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h3>Data retention</h3>
+  <p><label>Keep observed data for <input type="number" name="retention_days" value="{{ retention }}" min="0" max="{{ max_days }}" style="width:6em"> days</label>
+     <span class="muted">— 0 keeps everything forever. Default 30.</span></p>
+  <p class="muted">Events, web requests, detections, SSH sessions, per-IP statistics and IOCs last seen before the cutoff are deleted automatically every hour.
+     Detection rules and settings are never deleted. Raw sensor logs are size-rotated separately (LOG_MAX_BYTES × LOG_BACKUPS) and quarantined samples are capped by QUARANTINE_MAX_TOTAL.</p>
+  <h3>Dashboard</h3>
+  <p><label>Default period <select name="dashboard_range">{% for k, v in ranges.items() %}<option value="{{ k }}" {{ 'selected' if dash == k else '' }}>{{ v[0] }}</option>{% endfor %}</select></label>
+     <span class="muted">— default 2 weeks</span></p>
+  <p><button class="ok">Save</button></p>
+</form>
+<section class="card"><h3>Storage</h3>
+<table class="kv">
+  <tr><th>Events stored</th><td>{{ stats.events }} (oldest {{ stats.oldest|lt if stats.oldest else '—' }}, newest {{ stats.newest|lt if stats.newest else '—' }})</td></tr>
+  <tr><th>Detections / IOCs</th><td>{{ stats.detections }} / {{ stats.iocs }}</td></tr>
+  <tr><th>Database file</th><td>{{ stats.db_mb }} MB <span class="muted">(space freed by the cleanup is reused for new data)</span></td></tr>
+  <tr><th>Last cleanup</th><td>{% if last.get('ran') %}{{ last.ran|lt }} — {% if last.get('cutoff') %}removed data before {{ last.cutoff|lt }}:
+      {% for t, n in last.get('deleted', {}).items() %}{{ t }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}retention is unlimited, nothing removed{% endif %}{% else %}not run yet{% endif %}</td></tr>
+</table>
+<form method="post" action="/settings/purge" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if purge_pending else '' }}>{{ 'Cleanup queued…' if purge_pending else 'Run cleanup now' }}</button></form>
+</section>
+{% endblock %}

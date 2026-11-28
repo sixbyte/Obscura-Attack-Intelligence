@@ -34,6 +34,7 @@ import jinja2
 from aiohttp import web
 
 from .ingest import Ingestor, Store, _b64, _valid_ip
+from . import settings
 from . import webanalysis as wa
 from .mcp import MCPServer
 from .ruleviews import RuleViews
@@ -48,6 +49,7 @@ IOC_TYPES = [
 STAT_TYPES = ["http_path", "ssh_command", "smb_share", "smb_file", "ldap_filter", "ldap_base", "winrm_command",
               "win_client"]
 WIN_PROTOS = ("smb", "ldap", "winrm")
+PROTO_SERIES = ["web", "ssh", "smb", "ldap", "winrm"]
 WEB_PAGE = 100
 TIMELINE_MAX = 5000
 METHOD_LANES = ["GET", "POST", "HEAD", "PUT/DELETE/other", "non-HTTP", "SSH", "SMB", "LDAP", "WinRM"]
@@ -269,7 +271,7 @@ def make_middlewares(user: str, pw: str, mcp_token: str | None):
             path = request.path
             is_mcp = path == "/mcp"
             if request.method not in ("GET", "HEAD") and not (
-                    request.method == "POST" and (is_mcp or path.startswith("/rules/"))):
+                    request.method == "POST" and (is_mcp or path.startswith(("/rules/", "/settings")))):
                 raise web.HTTPMethodNotAllowed(request.method, ["GET", "HEAD"])
             if _host_only(request.host).lower() not in LOOPBACK_HOSTS:
                 raise web.HTTPMisdirectedRequest(text="host not allowed")
@@ -343,72 +345,132 @@ class Views:
         return web.Response(text=html, content_type="text/html", charset="utf-8")
 
     # ---------------------------------------------------------- dashboard
-    async def dashboard(self, request: web.Request) -> web.Response:
+    def _range(self, request: web.Request) -> dict:
+        """Dashboard time range from ?range= (or custom ?from=&to=), default from Settings."""
+        key = request.query.get("range", "") or settings.get(self.db, "dashboard_range")
         now = datetime.now(timezone.utc)
-        since24 = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H")
-        one = lambda sql, a=(): (self.q(sql, a)[0][0] or 0)
+        if key == "custom":
+            lo = parse_local(request.query.get("from", "")[:20])
+            hi = parse_local_end(request.query.get("to", "")[:20])
+            if lo:
+                since = datetime.fromisoformat(lo).replace(tzinfo=timezone.utc)
+                until = datetime.fromisoformat(hi).replace(tzinfo=timezone.utc) if hi else now
+                if until > since:
+                    return {"key": "custom", "label": "custom", "since": since, "until": min(until, now + timedelta(days=1)),
+                            "from": request.query.get("from", "")[:20], "to": request.query.get("to", "")[:20]}
+            key = "14d"
+        if key not in settings.RANGES:
+            key = "14d"
+        label, hours = settings.RANGES[key]
+        return {"key": key, "label": label, "since": now - timedelta(hours=hours), "until": now, "from": "", "to": ""}
+
+    async def dashboard(self, request: web.Request) -> web.Response:
+        rng = self._range(request)
+        since = rng["since"].strftime("%Y-%m-%dT%H:%M:%S")
+        until = rng["until"].strftime("%Y-%m-%dT%H:%M:%S") + "~"
+        one = lambda sql, a=(): (self.q(sql, a)[0][0] or 0)  # noqa: E731
+        win = "ts>=? AND ts<?"
+        w = (since, until)
         totals = {
-            "events": one("SELECT COUNT(*) FROM events"),
-            "http": one("SELECT COUNT(*) FROM events WHERE proto IN ('http','https') AND event IN ('request','raw')"),
-            "ssh_conn": one("SELECT COUNT(*) FROM events WHERE proto='ssh' AND event='connect'"),
-            "ssh_login": one("SELECT COUNT(*) FROM sessions WHERE login=1"),
-            "auth": one("SELECT COUNT(*) FROM events WHERE proto='ssh' AND event='auth_password'"),
-            "commands": one("SELECT COUNT(*) FROM events WHERE proto='ssh' AND event='command'"),
-            "ips": one("SELECT COUNT(*) FROM ip_stats"),
-            "iocs": one(f"SELECT COUNT(*) FROM iocs WHERE type IN ({','.join('?' * len(IOC_TYPES))})", IOC_TYPES),
-            "payloads": one("SELECT COUNT(*) FROM iocs WHERE type='sha256'"),
-            "win_conn": one("SELECT COUNT(*) FROM events WHERE proto IN ('smb','ldap','winrm') AND event='connect'"),
-            "ntlm": one("SELECT COUNT(*) FROM iocs WHERE type='ntlm_hash'"),
+            "events": one(f"SELECT COUNT(*) FROM events WHERE {win}", w),
+            "http": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto IN ('http','https') AND event IN ('request','raw')", w),
+            "ssh_conn": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ssh' AND event='connect'", w),
+            "ssh_login": one("SELECT COUNT(*) FROM sessions WHERE login=1 AND start>=? AND start<?", w),
+            "auth": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ssh' AND event='auth_password'", w),
+            "commands": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ssh' AND event='command'", w),
+            "ips": one(f"SELECT COUNT(DISTINCT src_ip) FROM events WHERE {win} AND src_ip!=''", w),
+            "smb": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='smb' AND event='connect'", w),
+            "ldap": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ldap' AND event='connect'", w),
+            "winrm": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='winrm' AND event='connect'", w),
+            "ntlm": one("SELECT COUNT(*) FROM iocs WHERE type='ntlm_hash' AND last_seen>=? AND last_seen<?", w),
+            "detections": one(f"SELECT COUNT(*) FROM detections WHERE {win}", w),
+            "payloads": one("SELECT COUNT(*) FROM iocs WHERE type='sha256' AND last_seen>=? AND last_seen<?", w),
         }
-        last24 = {
-            "http": one("SELECT COUNT(*) FROM events WHERE ts>=? AND proto IN ('http','https') AND event IN ('request','raw')", (since24,)),
-            "ssh": one("SELECT COUNT(*) FROM events WHERE ts>=? AND proto='ssh' AND event='connect'", (since24,)),
-            "ips": one("SELECT COUNT(*) FROM ip_stats WHERE last_seen>=?", (since24,)),
-        }
-        # hourly timeline (48h) as server side SVG
-        hours = [(now - timedelta(hours=h)).strftime("%Y-%m-%dT%H") for h in range(47, -1, -1)]
-        rows = self.q(
-            """SELECT substr(ts,1,13) h, CASE WHEN proto='ssh' THEN 'ssh' ELSE 'web' END p, COUNT(*)
-               FROM events WHERE ts>=? AND event IN ('request','raw','connect') GROUP BY h, p""",
-            (hours[0],),
-        )
-        series = {"web": {h: 0 for h in hours}, "ssh": {h: 0 for h in hours}}
-        for h, p, c in rows:
-            if h in series[p]:
-                series[p][h] = c
-        mx = max([1] + [series["web"][h] + series["ssh"][h] for h in hours])
-        chart_h, bar_w = 160, 14
-        bars = []
-        for i, h in enumerate(hours):
-            w, s = series["web"][h], series["ssh"][h]
-            hw = chart_h * w / mx
-            hs = chart_h * s / mx
-            bars.append({
-                "x": 40 + i * (bar_w + 2), "web_y": chart_h - hw - hs + 10, "web_h": hw,
-                "ssh_y": chart_h - hs + 10, "ssh_h": hs, "label": h[11:13], "show": i % 6 == 0,
-                "title": f"{h}:00Z web={w} ssh={s}",
-            })
-        chart = {"bars": bars, "max": mx, "w": 40 + len(hours) * (bar_w + 2), "h": chart_h + 30, "bw": bar_w,
-                 "ticks": [{"y": 10 + chart_h - chart_h * f, "v": math.floor(mx * f)} for f in (0, 0.5, 1)]}
+        chart = self._chart(rng, since, until)
 
         def top(typ: str, n: int = 10):
-            rows = self.q("SELECT value, count, last_seen FROM iocs WHERE type=? ORDER BY count DESC LIMIT ?", (typ, n))
+            rows = self.q("SELECT value, count, last_seen FROM iocs WHERE type=? AND last_seen>=? AND last_seen<? "
+                          "ORDER BY count DESC LIMIT ?", (typ, since, until, n))
             m = max([1] + [r["count"] for r in rows])
             return [{"value": r["value"], "count": r["count"], "last": r["last_seen"], "pct": 100 * r["count"] / m} for r in rows]
 
         top_ips = self.q(
-            """SELECT ip, http+https AS web, ssh_conn, ssh_auth, ssh_login, commands, last_seen,
-                      (http+https+ssh_conn+ssh_auth+commands) AS total
-               FROM ip_stats ORDER BY total DESC LIMIT 15""")
-        recent_logins = self.q(
-            "SELECT * FROM sessions WHERE login=1 ORDER BY start DESC LIMIT 10")
+            f"""SELECT src_ip AS ip,
+                      SUM(proto IN ('http','https') AND event IN ('request','raw')) AS web,
+                      SUM(proto='ssh' AND event='connect') AS ssh_conn,
+                      SUM(proto='ssh' AND event='auth_password') AS ssh_auth,
+                      SUM(proto='ssh' AND event='command') AS commands,
+                      SUM(proto='smb' AND event='connect') AS smb,
+                      SUM(proto='ldap' AND event='connect') AS ldap,
+                      SUM(proto='winrm' AND event='connect') AS winrm,
+                      MAX(ts) AS last_seen, COUNT(*) AS total
+               FROM events WHERE {win} AND src_ip!='' GROUP BY src_ip ORDER BY total DESC LIMIT 15""", w)
+        recent_logins = self.q("SELECT * FROM sessions WHERE login=1 AND start>=? AND start<? ORDER BY start DESC LIMIT 10", w)
         return self.render(
-            "dashboard.html", totals=totals, last24=last24, chart=chart, top_ips=top_ips,
+            "dashboard.html", totals=totals, chart=chart, top_ips=top_ips, rng=rng, ranges=settings.RANGES,
             top_user=top("username"), top_pass=top("password"), top_cred=top("credential"),
             top_path=top("http_path"), top_ua=top("user_agent"), top_cmd=top("ssh_command"),
             top_url=top("url"), top_client=top("ssh_client"), recent_logins=recent_logins,
             top_ntlm_user=top("ntlm_user"), top_share=top("smb_share"), top_winrm=top("winrm_command"),
+            retention=settings.get(self.db, "retention_days"),
         )
+
+    def _chart(self, rng: dict, since: str, until: str) -> dict:
+        """Stacked bars per protocol; bucket size follows the range (1 h / 6 h / 1 day), in ADMIN_TZ."""
+        span_h = (rng["until"] - rng["since"]).total_seconds() / 3600
+        step_h = 1 if span_h <= 48 else 6 if span_h <= 24 * 14 else 24
+        rows = self.q(
+            """SELECT substr(ts,1,13) h,
+                      CASE WHEN proto IN ('http','https') THEN 'web' ELSE proto END p, COUNT(*) c
+               FROM events WHERE ts>=? AND ts<? AND (
+                     (proto IN ('http','https') AND event IN ('request','raw'))
+                  OR (proto IN ('ssh','smb','ldap','winrm') AND event='connect'))
+               GROUP BY h, p""", (since, until))
+
+        def bucket(dt_local: datetime) -> datetime:
+            return dt_local.replace(minute=0, second=0, microsecond=0, hour=dt_local.hour // step_h * step_h)
+
+        start = bucket(rng["since"].astimezone(TZ))
+        end = rng["until"].astimezone(TZ)
+        keys = []
+        cur = start
+        while cur <= end and len(keys) < 2000:
+            keys.append(cur)
+            cur = (cur + timedelta(hours=step_h)).astimezone(TZ)
+            cur = bucket(cur)
+        series = {k: {p: 0 for p in PROTO_SERIES} for k in keys}
+        for h, p, c in rows:
+            try:
+                dt = datetime.strptime(h, "%Y-%m-%dT%H").replace(tzinfo=timezone.utc).astimezone(TZ)
+            except ValueError:
+                continue
+            k = bucket(dt)
+            if k in series and p in series[k]:
+                series[k][p] += c
+        mx = max([1] + [sum(v.values()) for v in series.values()])
+        chart_h, width = 160, 1100
+        n = max(1, len(keys))
+        slot = (width - 50) / n
+        bw = max(1.0, slot * 0.8)
+        label_every = max(1, -(-n // 8))
+        bars = []
+        for i, k in enumerate(keys):
+            y = chart_h + 10
+            segs = []
+            for p in PROTO_SERIES:
+                v = series[k][p]
+                hh = chart_h * v / mx
+                y -= hh
+                if v:
+                    segs.append({"p": p, "y": round(y, 1), "h": round(hh, 1)})
+            fmt = "%m-%d %H:00" if step_h < 24 else "%Y-%m-%d"
+            title = f"{k.strftime(fmt)} " + " ".join(f"{p}={series[k][p]}" for p in PROTO_SERIES)
+            bars.append({"x": round(45 + i * slot, 1), "segs": segs, "title": title,
+                         "label": k.strftime("%m-%d %H:00" if step_h < 24 else "%m-%d"),
+                         "show": i % label_every == 0})
+        return {"bars": bars, "max": mx, "w": width, "h": chart_h + 30, "bw": round(bw, 1),
+                "step": {1: "hourly", 6: "6-hourly", 24: "daily"}[step_h], "series": PROTO_SERIES,
+                "ticks": [{"y": 10 + chart_h - chart_h * f, "v": math.floor(mx * f)} for f in (0, 0.5, 1)]}
 
     # ------------------------------------------------------------- events
     async def events(self, request: web.Request) -> web.Response:
@@ -776,7 +838,7 @@ class Views:
 def build_app() -> web.Application:
     data_dir = os.environ.get("ADMIN_DATA_DIR", "/data")
     log_dir = os.environ.get("SENSOR_LOG_DIR", "/sensor/logs")
-    max_events = _int(os.environ.get("ADMIN_MAX_EVENTS"), 2_000_000, 10_000, 100_000_000)
+    max_events = _int(os.environ.get("ADMIN_MAX_EVENTS"), 0, 0, 1_000_000_000)  # 0 = no cap
     store = Store(os.path.join(data_dir, "admin.sqlite3"), max_events)
     sources = [("pos", log_dir)]
     win_dir = os.environ.get("WIN_LOG_DIR", "/sensor/winlogs")

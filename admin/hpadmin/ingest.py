@@ -15,7 +15,9 @@ import threading
 import time
 from urllib.parse import unquote_plus, urlsplit
 
-from . import detect
+from . import detect, settings
+
+PURGE_INTERVAL = 3600  # seconds between automatic retention runs
 from .webanalysis import compute_tags, header_map
 
 MAX_LINE = 2 * 1024 * 1024
@@ -261,17 +263,28 @@ class Ingestor(threading.Thread):
             self.backfill_web()
         except Exception as exc:
             self.last_error = f"backfill {type(exc).__name__}: {exc}"[:300]
+        last_purge = 0.0
         while True:
             try:
                 self.poll()
                 self.last_error = ""
             except Exception as exc:  # keep running no matter what
                 self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+            try:
+                requested = self.conn.execute("SELECT 1 FROM state WHERE k='purge_request'").fetchone()
+                if requested or time.time() - last_purge > PURGE_INTERVAL:
+                    if requested:
+                        with self.conn:
+                            self.conn.execute("DELETE FROM state WHERE k='purge_request'")
+                    settings.purge(self.conn)
+                    last_purge = time.time()
+            except Exception as exc:
+                self.last_error = f"retention: {type(exc).__name__}: {exc}"[:300]
             self.last_run = time.time()
             time.sleep(2)
 
     def _prune(self) -> None:
-        if self.inserted < 5000:
+        if self.store.max_events <= 0 or self.inserted < 5000:  # 0 = no event-count cap (retention days apply)
             return
         self.inserted = 0
         row = self.conn.execute("SELECT MAX(id) FROM events").fetchone()

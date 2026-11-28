@@ -57,7 +57,7 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 - SOAP は XML パーサーを使わず、長さ制限付きの正規表現で項目を取り出します（XXE やエンティティ展開の影響を受けません）。
 
 ### 管理画面（http://127.0.0.1:8088/）
-- **Dashboard**: 総数と 24 時間の件数、48 時間の時系列、上位の送信元 IP・ユーザー名・パスワード・認証情報ペア・SSH コマンド・HTTP パス・User-Agent・URL・SSH クライアント・NTLM ユーザー・SMB 共有・WinRM コマンド、最近のログイン成功。
+- **Dashboard**: 表示期間を選べます（24 時間、48 時間、1 週間、2 週間＝既定、1・3・6 か月、カスタム）。総数、Web / SSH / SMB / LDAP / WinRM の積み上げ時系列グラフ（期間に応じて 1 時間・6 時間・1 日単位）、上位の送信元 IP・ユーザー名・パスワード・認証情報ペア・SSH コマンド・HTTP パス・User-Agent・URL・SSH クライアント・NTLM ユーザー・SMB 共有・WinRM コマンド、最近のログイン成功。
 - **Web analysis**: IP・メソッド・パス・Host・UA・Content-Type・攻撃タグ・期間・ヘッダー/本文の全文検索で絞り込めるリクエスト一覧と、上位のパス/IP/UA。詳細画面では、パスの生値/デコード後/二重デコード後、GET パラメータ（生値とデコード値）、POST 本文のパラメータ（form / JSON / multipart のファイル名まで）、受信順の全ヘッダー、本文の 16 進ダンプ、同じ IP の前後のリクエストへのリンクを表示します。
 - **Attacker timeline**: IP を選ぶと、時系列の散布図、リクエスト間隔の分布と統計、時間帯の分布、無通信時間で区切った「フェーズ」、全リクエストの時系列（前回からの間隔・フェーズ内の経過時間付き）を表示します。SSH / SMB / LDAP / WinRM の動きも重ねて表示できます。
 - **SMB/LDAP/WinRM**: 捕獲した NTLM ハッシュ（hashcat 形式）、平文の認証情報、NTLM ユーザーとワークステーション、SMB 共有とファイル、LDAP フィルタとベース DN、WinRM コマンド、イベント一覧。
@@ -66,6 +66,7 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 - **SSH sessions**: セッション一覧と端末風の操作記録（コマンドと出力）。
 - **IOC**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` を件数・初回/最終観測付きで一覧し、CSV / JSON でエクスポートできます。
 - **Source IP**: IP ごとの Web / SSH / SMB / LDAP / WinRM の件数。
+- **Settings**: データの保持日数（既定 **30 日**、`0` で無期限）と Dashboard の既定の表示期間。管理コンテナ内の定期処理が 1 時間ごと（と設定の保存直後）に、保持期間より古いイベント・Web リクエスト・検知・セッション・IP 統計・IOC を削除します。ルールと設定は削除されません。センサーの生ログはサイズでローテーション（`LOG_MAX_BYTES` × `LOG_BACKUPS`）、検体は合計サイズで上限（`QUARANTINE_MAX_TOTAL`）があります。`ADMIN_MAX_EVENTS` は任意の件数上限です（0 = なし）。
 
 分析画面の時刻は `ADMIN_TZ`（既定 `Asia/Tokyo`）で表示します。期間フィルタは `YYYY-MM-DD` または `YYYY-MM-DD HH:MM` で入力します。
 

@@ -1,45 +1,61 @@
 {% extends "base.html" %}
 {% from "_macros.html" import toplist %}
 {% block body %}
+<div class="chips">
+  <span class="sep">Period:</span>
+  {% for k, v in ranges.items() %}<a href="/?range={{ k }}" class="{{ 'on' if rng.key == k else '' }}">{{ v[0] }}</a>{% endfor %}
+  <form method="get" action="/" class="inline rangeform">
+    <input type="hidden" name="range" value="custom">
+    <input type="text" name="from" value="{{ rng['from'] }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" required
+           pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})">
+    – <input type="text" name="to" value="{{ rng.to }}" placeholder="(now)" size="16" maxlength="19"
+           pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})">
+    <button class="{{ 'ok' if rng.key == 'custom' else '' }}">Custom</button>
+  </form>
+  <span class="sep">{{ rng.since|lt }} – {{ rng.until|lt }} {{ tz_label }} · data kept {{ 'forever' if retention == 0 else (retention ~ ' days') }} (<a href="/settings">settings</a>)</span>
+</div>
+
 <div class="tiles">
-  <div class="tile"><span>Total events</span><b>{{ totals.events }}</b></div>
-  <div class="tile"><span>HTTP/HTTPS requests</span><b>{{ totals.http }}</b><small>24h: {{ last24.http }}</small></div>
-  <div class="tile"><span>SSH connections</span><b>{{ totals.ssh_conn }}</b><small>24h: {{ last24.ssh }}</small></div>
-  <div class="tile"><span>SSH auth attempts</span><b>{{ totals.auth }}</b></div>
-  <div class="tile"><span>SSH logins</span><b>{{ totals.ssh_login }}</b></div>
-  <div class="tile"><span>Commands run</span><b>{{ totals.commands }}</b></div>
-  <div class="tile"><span>Source IP</span><b>{{ totals.ips }}</b><small>24h: {{ last24.ips }}</small></div>
-  <div class="tile"><span>SMB/LDAP/WinRM connections</span><b>{{ totals.win_conn }}</b><small>NTLM hashes: {{ totals.ntlm }}</small></div>
-  <div class="tile"><span>IOC</span><b>{{ totals.iocs }}</b><small>payload hashes: {{ totals.payloads }}</small></div>
+  <div class="tile"><span>Events</span><b>{{ totals.events }}</b><small>{{ totals.ips }} source IPs</small></div>
+  <div class="tile"><span>HTTP/HTTPS requests</span><b>{{ totals.http }}</b></div>
+  <div class="tile"><span>SSH connections</span><b>{{ totals.ssh_conn }}</b><small>{{ totals.auth }} auth attempts · {{ totals.ssh_login }} logins</small></div>
+  <div class="tile"><span>SSH commands</span><b>{{ totals.commands }}</b></div>
+  <div class="tile"><span>SMB connections</span><b>{{ totals.smb }}</b></div>
+  <div class="tile"><span>LDAP connections</span><b>{{ totals.ldap }}</b></div>
+  <div class="tile"><span>WinRM connections</span><b>{{ totals.winrm }}</b><small>NTLM hashes: {{ totals.ntlm }}</small></div>
+  <a class="tile" href="/detections"><span>Detections</span><b>{{ totals.detections }}</b><small>payload hashes: {{ totals.payloads }}</small></a>
 </div>
 
 <section class="card">
-  <h3>Last 48 hours (hourly, UTC)<span class="legend"><i class="lw"></i>Web <i class="ls"></i>SSH</span></h3>
-  <svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="hourly events">
+  <h3>Activity — {{ rng.label }}, {{ chart.step }} ({{ tz_label }})
+    <span class="legend">{% for p in chart.series %}<i class="lg-{{ p }}"></i>{{ {'web': 'Web', 'ssh': 'SSH', 'smb': 'SMB', 'ldap': 'LDAP', 'winrm': 'WinRM'}[p] }} {% endfor %}</span></h3>
+  <svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="events over time by protocol">
     {% for t in chart.ticks %}
-      <line x1="36" x2="{{ chart.w }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid"/>
-      <text x="32" y="{{ t.y + 4 }}" class="ax" text-anchor="end">{{ t.v }}</text>
+      <line x1="41" x2="{{ chart.w }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid"/>
+      <text x="37" y="{{ t.y + 4 }}" class="ax" text-anchor="end">{{ t.v }}</text>
     {% endfor %}
     {% for b in chart.bars %}
       <g><title>{{ b.title }}</title>
-      <rect x="{{ b.x }}" y="{{ '%.1f'|format(b.web_y) }}" width="{{ chart.bw }}" height="{{ '%.1f'|format(b.web_h) }}" class="b-web"/>
-      <rect x="{{ b.x }}" y="{{ '%.1f'|format(b.ssh_y) }}" width="{{ chart.bw }}" height="{{ '%.1f'|format(b.ssh_h) }}" class="b-ssh"/></g>
-      {% if b.show %}<text x="{{ b.x }}" y="{{ chart.h - 4 }}" class="ax">{{ b.label }}h</text>{% endif %}
+      <rect x="{{ b.x }}" y="10" width="{{ chart.bw }}" height="160" class="hit"/>
+      {% for s in b.segs %}<rect x="{{ b.x }}" y="{{ s.y }}" width="{{ chart.bw }}" height="{{ s.h }}" class="b-{{ s.p }}"/>{% endfor %}</g>
+      {% if b.show %}<text x="{{ b.x }}" y="{{ chart.h - 4 }}" class="ax">{{ b.label }}</text>{% endif %}
     {% endfor %}
   </svg>
+  <p class="muted small">Web = HTTP/HTTPS requests; SSH / SMB / LDAP / WinRM = connections. Hover a bar for the numbers.</p>
 </section>
 
 <section class="card">
   <h3>Top source IPs</h3>
   <table class="grid">
-    <tr><th>IP</th><th>Web</th><th>SSH conn</th><th>Auth attempts</th><th>Login</th><th>Commands</th><th>Last seen</th></tr>
+    <tr><th>IP</th><th>Web</th><th>SSH conn</th><th>SSH auth</th><th>SSH cmds</th><th>SMB</th><th>LDAP</th><th>WinRM</th><th>Last seen</th></tr>
     {% for r in top_ips %}
-    <tr><td><a href="/events?ip={{ r.ip|urlencode }}"><code>{{ r.ip|vis }}</code></a></td><td>{{ r.web }}</td><td>{{ r.ssh_conn }}</td>
-        <td>{{ r.ssh_auth }}</td><td>{{ r.ssh_login }}</td><td>{{ r.commands }}</td><td>{{ r.last_seen|vis }}</td></tr>
-    {% else %}<tr><td colspan="7" class="muted">No data</td></tr>{% endfor %}
+    <tr><td><a href="/attacker?ip={{ r.ip|urlencode }}&amp;ssh=1"><code>{{ r.ip|vis }}</code></a></td><td>{{ r.web }}</td><td>{{ r.ssh_conn }}</td>
+        <td>{{ r.ssh_auth }}</td><td>{{ r.commands }}</td><td>{{ r.smb }}</td><td>{{ r.ldap }}</td><td>{{ r.winrm }}</td><td class="nw">{{ r.last_seen|lt }}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">No data</td></tr>{% endfor %}
   </table>
 </section>
 
+<p class="muted small">Lists below: values seen in this period, ranked by their total count.</p>
 <div class="cols">
   {{ toplist("SSH usernames", top_user, "ssh") }}
   {{ toplist("SSH passwords", top_pass, "ssh") }}
@@ -49,17 +65,17 @@
   {{ toplist("User-Agent", top_ua, "web") }}
   {{ toplist("URLs (download targets etc.)", top_url, "ioc") }}
   {{ toplist("SSH clients", top_client, "ssh") }}
-  {{ toplist("NTLM users (DOMAIN\\user)", top_ntlm_user, "win") }}
-  {{ toplist("SMB shares", top_share, "win") }}
-  {{ toplist("WinRM commands", top_winrm, "win") }}
+  {{ toplist("NTLM users (DOMAIN\\user)", top_ntlm_user, "smb") }}
+  {{ toplist("SMB shares", top_share, "smb") }}
+  {{ toplist("WinRM commands", top_winrm, "winrm") }}
 </div>
 
 <section class="card">
-  <h3>Recent successful logins</h3>
+  <h3>Successful SSH logins in this period</h3>
   <table class="grid">
     <tr><th>Start</th><th>IP</th><th>User</th><th>Password</th><th>Commands</th><th></th></tr>
     {% for s in recent_logins %}
-    <tr><td>{{ s.start|vis }}</td><td><code>{{ s.src_ip|vis }}</code></td><td><code>{{ s.username|vis(64) }}</code></td>
+    <tr><td class="nw">{{ s.start|lt }}</td><td><code>{{ s.src_ip|vis }}</code></td><td><code>{{ s.username|vis(64) }}</code></td>
         <td><code>{{ s.password|vis(64) }}</code></td><td>{{ s.commands }}</td>
         <td><a href="/sessions/{{ s.session|urlencode }}">Details</a></td></tr>
     {% else %}<tr><td colspan="6" class="muted">No data</td></tr>{% endfor %}

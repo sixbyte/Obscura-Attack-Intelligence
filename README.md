@@ -57,7 +57,7 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - SOAP is never parsed with an XML parser; fields are extracted with length-bounded regular expressions (immune to XXE / entity expansion).
 
 ### Admin UI (http://127.0.0.1:8088/)
-- **Dashboard**: totals and 24-hour counts, 48-hour timeline, top source IPs, usernames, passwords, credential pairs, SSH commands, HTTP paths, User-Agents, URLs, SSH clients, NTLM users, SMB shares, WinRM commands, recent successful logins.
+- **Dashboard**: pick a period (24 h, 48 h, 1 week, 2 weeks — the default, 1/3/6 months or a custom range); totals, a stacked timeline of Web / SSH / SMB / LDAP / WinRM activity (hourly, 6-hourly or daily depending on the period), top source IPs, usernames, passwords, credential pairs, SSH commands, HTTP paths, User-Agents, URLs, SSH clients, NTLM users, SMB shares, WinRM commands, recent successful logins.
 - **Web analysis**: request list filterable by IP, method, path, Host, UA, Content-Type, attack tag, time range and full-text search over headers/body, with top paths / IPs / UAs. The detail page shows the raw / decoded / double-decoded path, GET parameters (raw and decoded), POST body parameters (form / JSON / multipart down to file names), all headers in received order, a hex dump of the body, and links to the previous/next request from the same IP.
 - **Attacker timeline**: pick an IP to see a scatter timeline, request-interval distribution and statistics, hour-of-day distribution, "phases" split by idle time, and every request in time order (with time since the previous request and elapsed time within the phase). SSH / SMB / LDAP / WinRM activity can be overlaid.
 - **SMB/LDAP/WinRM**: captured NTLM hashes (hashcat format), cleartext credentials, NTLM users and workstations, SMB shares and files, LDAP filters and base DNs, WinRM commands, and an event list.
@@ -66,6 +66,7 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - **SSH sessions**: session list and a terminal-style transcript (commands and output).
 - **IOCs**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` with counts and first/last seen, exportable as CSV / JSON.
 - **Source IPs**: per-IP counts for Web / SSH / SMB / LDAP / WinRM.
+- **Settings**: data retention in days (default **30**, `0` = keep forever) and the dashboard's default period. A job in the admin container deletes events, web requests, detections, sessions, per-IP statistics and IOCs older than the retention period every hour (and right after the setting is saved). Rules and settings are never deleted. Raw sensor logs are size-rotated (`LOG_MAX_BYTES` × `LOG_BACKUPS`) and samples are capped (`QUARANTINE_MAX_TOTAL`). `ADMIN_MAX_EVENTS` is an optional hard cap (0 = none).
 
 Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`). Time-range filters take `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
 
