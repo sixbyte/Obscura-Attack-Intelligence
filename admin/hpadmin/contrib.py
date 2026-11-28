@@ -198,6 +198,39 @@ def export_rule(text: str, sample_event: dict | None = None) -> dict:
             "warnings": warnings, "test_failures": [] if not out["tests"].get("match") else run_tests(out, rule)}
 
 
+REQUIRED = ("title", "id", "status", "description", "author", "level", "logsource", "detection", "tests")
+OFFICIAL_STATUSES = ("stable", "test", "experimental")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{2,80}\.yml$")
+
+
+def check_rule_file(rel: str, text: str, ids: dict) -> list[str]:
+    """Full check of one official rule file. rel is 'rules/<service>/<name>.yml'."""
+    errs = []
+    try:
+        rule, _, _ = parse_rule(text)
+        raw = yaml.safe_load(text)
+    except (RuleError, yaml.YAMLError) as exc:
+        return [f"{rel}: {exc}"]
+    for key in REQUIRED:
+        if key not in raw:
+            errs.append(f"{rel}: missing '{key}'")
+    if raw.get("status") not in OFFICIAL_STATUSES:
+        errs.append(f"{rel}: status must be one of {OFFICIAL_STATUSES}")
+    if str((raw.get("logsource") or {}).get("product", "")).lower() != "obscura":
+        errs.append(f"{rel}: logsource.product must be 'obscura'")
+    if "TODO" in text:
+        errs.append(f"{rel}: contains TODO placeholders")
+    parts = rel.replace("\\", "/").split("/")
+    if len(parts) != 3 or parts[0] != "rules" or parts[1] != rule.service or not NAME_RE.match(parts[2]):
+        errs.append(f"{rel}: must be rules/{rule.service}/<lowercase-name>.yml")
+    if rule.id in ids:
+        errs.append(f"{rel}: duplicate id {rule.id} (also in {ids[rule.id]})")
+    ids[rule.id] = rel
+    errs += [f"{rel}: {e}" for e in run_tests(raw, rule)]
+    errs += [f"{rel}: sensitive data: {e}" for e in sensitive_findings(raw)]
+    return errs
+
+
 def export_json(rows: list[dict]) -> str:
     return json.dumps(rows, ensure_ascii=False)
 

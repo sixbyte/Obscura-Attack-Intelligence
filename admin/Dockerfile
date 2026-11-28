@@ -10,7 +10,8 @@ RUN rm -f /usr/bin/apt* /usr/bin/dpkg* \
  && pip uninstall -y pip setuptools wheel 2>/dev/null || true \
  && groupadd -g 10002 hpadmin \
  && useradd -u 10002 -g hpadmin -M -d /nonexistent -s /usr/sbin/nologin hpadmin \
- && mkdir -p /data /sensor/logs && chown 10002:10002 /data && chmod 700 /data \
+ && mkdir -p /data /sensor/logs /official /sync && chown 10002:10002 /data /official /sync && chmod 700 /data /official \
+ && chmod 750 /sync \
  # same owner/mode as in the sensor image so the shared volume is initialised identically
  && chown 10001:10001 /sensor/logs && chmod 750 /sensor/logs
 COPY --from=build /venv /venv

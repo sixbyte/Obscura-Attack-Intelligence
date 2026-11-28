@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block body %}
+{% if pending %}<meta http-equiv="refresh" content="3">{% endif %}
+<h2>Official rule updates <small>pull the latest rules/ from GitHub without updating the software</small></h2>
+{% if flash %}<div class="card okbox">{{ flash|vis(300) }}</div>{% endif %}
+<table class="kv">
+  <tr><th>Active rule set</th><td>
+    {% if meta.source == 'github' %}GitHub commit <code>{{ meta.sha[:12] }}</code> ({{ meta.repo|vis }}@{{ meta.branch|vis }}){% if meta.date %} · committed {{ meta.date|lt }}{% endif %}{% if meta.message %} · <span class="muted">{{ meta.message|vis(120) }}</span>{% endif %}
+    {% elif meta.source == 'bundle' %}bundled with this installation (repository <code>rules/</code>)
+    {% else %}{{ meta.source or 'unknown' }}{% endif %}
+    · {{ meta.files or 0 }} rules{% if meta.applied %} · applied {{ meta.applied|lt }}{% endif %}</td></tr>
+  <tr><th>Update source</th><td><code>https://github.com/{{ repo|vis }}</code> branch <code>{{ branch|vis }}</code> (RULES_REPO / RULES_BRANCH)</td></tr>
+</table>
+{% if not enabled %}<div class="warn">Updates are disabled (RULES_UPDATE_ENABLED=false).</div>{% else %}
+<form method="post" action="/rules/updates/check" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="ok" {{ 'disabled' if pending else '' }}>Check for updates</button></form>
+{% if st.state == 'queued' or st.state == 'running' %}<span class="muted"> fetching from GitHub… (this page refreshes)</span>{% endif %}
+{% if st.state == 'error' %}<div class="card errbox"><h3>Update check failed</h3><p><code>{{ st.error|vis(400) }}</code></p>
+  <p class="muted">The rules-updater container needs outbound HTTPS to api.github.com and codeload.github.com.</p></div>{% endif %}
+{% endif %}
+
+{% if rev %}
+<section class="card {{ 'errbox' if rev.errors else 'okbox' }}">
+  <h3>Latest commit <code>{{ rev.sha[:12] }}</code>{% if st.message %} — {{ st.message|vis(120) }}{% endif %}</h3>
+  <p>{{ rev.count }} rules · <b>{{ rev.diff.added|length }}</b> added · <b>{{ rev.diff.changed|length }}</b> changed · <b>{{ rev.diff.removed|length }}</b> removed · {{ rev.diff.unchanged }} unchanged
+     {% if st.date %}· committed {{ st.date|lt }}{% endif %} · fetched {{ st.finished|lt }}</p>
+  {% if rev.errors %}<h3>Validation failed — this update cannot be applied</h3>
+    {% for e in rev.errors[:50] %}<p><code>{{ e|vis(400) }}</code></p>{% endfor %}
+  {% elif not (rev.diff.added or rev.diff.changed or rev.diff.removed) %}<p>The active rule set is already up to date.</p>
+  {% else %}
+    <form method="post" action="/rules/updates/apply" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="sha" value="{{ rev.sha }}"><button class="ok">Apply this update</button></form>
+    <span class="muted">All rules passed validation (syntax, RE2, metadata, embedded tests, sensitive-data check). The current set is backed up first.</span>
+  {% endif %}
+  {% for f in rev.diff.added %}<p>+ <code>{{ f|vis }}</code> <span class="st st-enabled">new</span></p>{% endfor %}
+  {% for f in rev.diff.removed %}<p>− <code>{{ f|vis }}</code> <span class="st st-rejected">removed</span></p>{% endfor %}
+  {% for f in rev.diff.changed %}<details><summary>~ <code>{{ f|vis }}</code> changed</summary><pre>{{ rev.diff.patches[f]|vis }}</pre></details>{% endfor %}
+</section>
+{% endif %}
+
+<section class="card"><h3>Backups (rollback)</h3>
+<table class="grid"><tr><th>Backup</th><th>Source</th><th>Rules</th><th>Applied</th><th></th></tr>
+{% for b in backups %}<tr><td><code>{{ b.name|vis }}</code></td><td>{{ b.source or '?' }}{% if b.sha %} <code>{{ b.sha[:12] }}</code>{% endif %}</td><td>{{ b.files }}</td>
+  <td class="nw">{{ b.applied|lt if b.applied else '—' }}</td>
+  <td><form method="post" action="/rules/updates/rollback" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="name" value="{{ b.name }}"><button>Restore</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No backups yet</td></tr>{% endfor %}</table>
+<p class="muted">After <code>git pull</code> and a restart, the repository's bundled rules are installed automatically (the previous set is backed up).</p></section>
+{% endblock %}

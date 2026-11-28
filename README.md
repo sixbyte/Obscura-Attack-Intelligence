@@ -8,6 +8,7 @@ A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM
 |---|---|
 | `sensor` container | Listens on HTTP / HTTPS / SSH and records every interaction as JSON Lines |
 | `winsensor` container | Listens on SMB / LDAP / LDAPS / WinRM (HTTP/HTTPS) — same image, separate container, network and log |
+| `rules-updater` container | Fetches official rules from GitHub when requested in the UI (outbound HTTPS only) |
 | `egress-guard` container | Applies the egress firewall rules automatically and re-applies them if they disappear; the sensors start only after the rules are in place |
 | `admin` container | Ingests the logs read-only and shows statistics, IOCs, SSH transcripts and analysis views (published on **host 127.0.0.1 only**) |
 
@@ -72,6 +73,9 @@ Every event is evaluated against the enabled detection rules as it is ingested.
 
 ### Official rules and local rules
 - **Official rules** live in [`rules/`](rules/) (one YAML file per rule, with embedded tests) and are shared through this repository. The admin UI loads them on start and reloads them whenever the files change, so `git pull` is all it takes to get new or improved rules. Official rules are read-only in the UI; you can **disable** any of them locally (the choice survives updates) or **copy** one into a local rule to tweak it.
+- **Updating only the rules**: **Rules → Update official rules → Check for updates** fetches the latest `rules/` from GitHub (`RULES_REPO` / `RULES_BRANCH`) without updating the software. The page shows the source commit, a per-file diff and the validation result; **Apply** is only possible when every rule passes the same checks as CI (syntax, RE2, metadata, embedded tests, sensitive data). The previous set is backed up and can be restored with one click (last 10 kept). Failed checks or downloads leave the active rules untouched.
+  - The download runs in a separate `rules-updater` container (same image, non-root, read-only, no ports) on its own network, which `egress-guard` limits to outbound TCP 443. It only contacts `api.github.com` and `codeload.github.com` with TLS verification, refuses redirects, caps sizes and copies only regular `rules/<service>/<name>.yml` files out of the archive. The sensors stay fully cut off from the internet.
+  - After `git pull` and `docker compose up -d --build`, the repository's bundled `rules/` is installed automatically when it changed (also with a backup).
 - **Local rules** are created in the UI or proposed by an LLM and stay in your installation's database.
 - To share a local rule, use **Contribute** on the rule page or `./scripts/export-rules.sh`, then open a pull request. Exports never include captured data: rules that reference attacker IPs, credentials, hashes or e-mail addresses are refused, and generated test events are redacted. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/rule-guide.md](docs/rule-guide.md). CI validates every rule (`scripts/validate_rules.py`). Matches are listed on **Detections**, rules on **Rules**, and **CVEs** shows which CVEs are covered and how often they fired.
 
@@ -227,6 +231,8 @@ scripts/llm-rule-loop.sh      headless LLM detection loop (Claude Code)
 scripts/export-rules.sh       export local rules into rules/ for a pull request
 scripts/validate_rules.py     rule validator (syntax, tests, sensitive data) used by CI
 admin/hpadmin/contrib.py      rule export, redaction and embedded rule tests
+admin/hpadmin/officialset.py  active official rule set: bundle install, GitHub updates, diff, apply, rollback
+admin/hpadmin/updater.py      rules-updater container (fetches rules/ from GitHub)
 rules/                        official detection rules (one YAML file per rule)
 docs/rule-guide.md            how to write rules
 .github/                      CI workflow, PR and issue templates

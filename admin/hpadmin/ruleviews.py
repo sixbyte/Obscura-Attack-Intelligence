@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import uuid
+from urllib.parse import urlencode
 
 from aiohttp import web
 
 import yaml
 
-from . import contrib, detect
+from . import contrib, detect, officialset
 from .rules import LEVELS, TEMPLATE, RuleError, dump_rule
 
 PAGE = 50
@@ -35,6 +37,10 @@ class RuleViews:
         return [
             web.get("/rules", self.rules),
             web.get("/rules/new", self.new_form),
+            web.get("/rules/updates", self.updates),
+            web.post("/rules/updates/check", self.updates_check),
+            web.post("/rules/updates/apply", self.updates_apply),
+            web.post("/rules/updates/rollback", self.updates_rollback),
             web.post("/rules/new", self.new_post),
             web.get(r"/rules/{rid:" + UUID_RX + "}", self.rule),
             web.post(r"/rules/{rid:" + UUID_RX + "}/status", self.status_post),
@@ -219,3 +225,34 @@ class RuleViews:
         name = x["path"].rsplit("/", 1)[-1]
         return web.Response(body=x["yaml"].encode(), content_type="application/x-yaml", charset="utf-8",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    # ------------------------------------------------- official rule updates
+    async def updates(self, request: web.Request, flash: str = ""):
+        st = {k: "" for k in ("state", "sha", "error", "message", "date", "finished", "repo", "branch")}
+        st.update(officialset.status())
+        rev = officialset.review(st["sha"]) if st["state"] == "done" and st["sha"] else None
+        meta = {k: "" for k in ("source", "sha", "repo", "branch", "date", "message", "files", "applied")}
+        meta.update(officialset.read_json(officialset.META))
+        return self.v.render("rules_updates.html", st=st, rev=rev, meta=meta, backups=officialset.backups(),
+                             flash=flash or request.query.get("msg", "")[:300],
+                             repo=os.environ.get("RULES_REPO", ""), branch=os.environ.get("RULES_BRANCH", "main"),
+                             enabled=os.environ.get("RULES_UPDATE_ENABLED", "true").lower() not in ("0", "false", "no"),
+                             pending=st.get("state") in ("queued", "running"), nav="rules")
+
+    async def updates_check(self, request: web.Request):
+        officialset.request_fetch()
+        raise web.HTTPSeeOther("/rules/updates")
+
+    async def updates_apply(self, request: web.Request):
+        form = await request.post()
+        st = officialset.status()
+        sha = str(form.get("sha", ""))
+        if st.get("state") != "done" or st.get("sha") != sha:
+            return await self.updates(request, "the reviewed commit is no longer the latest check - review again")
+        ok, msg = officialset.apply_github(sha, st)
+        raise web.HTTPSeeOther("/rules/updates?" + urlencode({"msg": msg}))
+
+    async def updates_rollback(self, request: web.Request):
+        form = await request.post()
+        ok, msg = officialset.rollback(str(form.get("name", "")))
+        raise web.HTTPSeeOther("/rules/updates?" + urlencode({"msg": msg}))

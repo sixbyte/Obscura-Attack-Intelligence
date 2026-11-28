@@ -10,7 +10,7 @@
   <a href="/rules" class="{{ 'on' if not f.status else '' }}">All</a>
   {% for s in ["proposed", "enabled", "disabled", "rejected"] %}<a href="/rules?status={{ s }}" class="{{ 'on' if f.status == s else '' }}">{{ s }} <small>{{ counts.get(s, 0) }}</small></a>{% endfor %}
   <span class="sep">Auto-approval of LLM rules: <b>{{ 'ON' if auto else 'OFF' }}</b> (RULE_AUTO_APPROVE)</span>
-  <a class="btn" href="/rules/new">+ New rule</a>
+  <a class="btn" href="/rules/new">+ New rule</a> <a class="btn" href="/rules/updates">Update official rules</a>
 </div>
 <form class="filters" method="get" action="/rules">
   <input type="hidden" name="status" value="{{ f.status }}">

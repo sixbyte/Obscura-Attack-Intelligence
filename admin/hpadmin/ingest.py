@@ -253,6 +253,11 @@ class Ingestor(threading.Thread):
 
     def run(self) -> None:
         try:
+            from . import officialset
+            self.official_msg = officialset.seed_from_bundle() or ""
+        except Exception as exc:
+            self.official_msg = f"rule bundle: {type(exc).__name__}: {exc}"[:300]
+        try:
             self.backfill_web()
         except Exception as exc:
             self.last_error = f"backfill {type(exc).__name__}: {exc}"[:300]

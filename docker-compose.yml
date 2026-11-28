@@ -157,10 +157,15 @@ services:
       RULE_AUTO_APPROVE: ${RULE_AUTO_APPROVE:-false}
       RULE_BACKTEST_EVENTS: ${RULE_BACKTEST_EVENTS:-20000}
       RULE_NOISY_RATIO: ${RULE_NOISY_RATIO:-0.2}
+      RULES_REPO: ${RULES_REPO:-sixbyte/Obscura-Attack-Intelligence}
+      RULES_BRANCH: ${RULES_BRANCH:-main}
+      RULES_UPDATE_ENABLED: ${RULES_UPDATE_ENABLED:-true}
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro
-      - ./rules:/rules:ro             # official detection rules from the repository (reloaded on change)
+      - ./rules:/rules:ro             # official rules bundled with this checkout (installed after git pull)
+      - official-rules:/official      # active official rule set + backups (updated from the UI)
+      - rules-sync:/sync              # hand-off with the rules-updater container
       - admin-data:/data
     networks: [hp_admin]
     dns: [127.0.0.1]
@@ -169,12 +174,35 @@ services:
       winsensor: { condition: service_started }
       egress-guard: { condition: service_healthy }
 
+  # Fetches official rules from GitHub when "Check for updates" is pressed in the UI.
+  # Own network (hp-upd0) that the egress guard limits to outbound TCP 443; no published ports;
+  # it only writes staged files to the shared /sync volume - the admin UI validates and applies them.
+  rules-updater:
+    <<: *hardening
+    image: honeypot-admin:local
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hpadmin.updater"]
+    user: "10002:10002"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      RULES_REPO: ${RULES_REPO:-sixbyte/Obscura-Attack-Intelligence}
+      RULES_BRANCH: ${RULES_BRANCH:-main}
+    volumes:
+      - rules-sync:/sync
+    networks: [hp_upd]
+    depends_on:
+      admin: { condition: service_started }          # the image is built by the admin service
+      egress-guard: { condition: service_healthy }
+
 volumes:
   sensor-data:
   sensor-logs:
   admin-data:
   win-data:
   win-logs:
+  official-rules:
+  rules-sync:
 
 networks:
   # sensor network: no inter-container traffic, no NAT (masquerade) = no egress
@@ -195,6 +223,14 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config: [{ subnet: "${WIN_SUBNET:-172.31.252.0/24}" }]
+  # rules-updater network: outbound HTTPS only (enforced by egress-guard), nothing else attached
+  hp_upd:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-upd0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${UPD_SUBNET:-172.31.253.0/24}" }]
   # admin network: separate from the sensors (not mutually reachable)
   hp_admin:
     driver: bridge

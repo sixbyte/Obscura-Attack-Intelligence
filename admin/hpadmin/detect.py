@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS det_ts ON detections(ts);
 CREATE INDEX IF NOT EXISTS det_event ON detections(event_id);
 CREATE TABLE IF NOT EXISTS rule_overrides(id TEXT PRIMARY KEY, status TEXT, updated TEXT);
 """
-OFFICIAL_DIR = os.environ.get("OFFICIAL_RULES_DIR", "/rules")
+OFFICIAL_DIR = os.environ.get("OFFICIAL_RULES_DIR", "/official/active")
 MAX_RULE_FILES = 2000
 
 BACKTEST_EVENTS = int(os.environ.get("RULE_BACKTEST_EVENTS", "20000"))
