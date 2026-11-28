@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<h2>Detections <small>events matched by enabled rules</small></h2>
+<form class="filters" method="get" action="/detections">
+  <input name="cve" placeholder="CVE-YYYY-NNNN" value="{{ f.cve }}" size="16">
+  <input name="ip" placeholder="Source IP" value="{{ f.ip }}">
+  <select name="level"><option value="">Level: all</option>{% for l in levels %}<option value="{{ l }}" {{ 'selected' if f.level == l else '' }}>{{ l }}</option>{% endfor %}</select>
+  <input type="hidden" name="rule" value="{{ f.rule }}">
+  <button>Filter</button> <a href="/detections">Clear</a>
+</form>
+<section class="card"><h3>By rule</h3><table class="grid"><tr><th>Rule</th><th>Level</th><th>CVE</th><th>Hits</th><th>IPs</th><th>Last</th></tr>
+{% for t in top %}<tr><td><a href="/detections?rule={{ t.id }}">{{ t.title|vis(120) }}</a> <a class="small" href="/rules/{{ t.id }}">rule</a></td><td><span class="lv lv-{{ t.level }}">{{ t.level }}</span></td>
+<td>{% for c in (t.cves or '').split(',') if c %}<a class="cve" href="/detections?cve={{ c|urlencode }}">{{ c }}</a> {% endfor %}</td><td>{{ t.n }}</td><td>{{ t.ips }}</td><td class="nw">{{ t.last|lt }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No detections</td></tr>{% endfor %}</table></section>
+<table class="grid">
+  <tr><th>Time</th><th>Level</th><th>Rule</th><th>CVE</th><th>Source</th><th>proto</th><th>Event</th><th>Summary</th></tr>
+  {% for d in rows %}
+  <tr><td class="nw"><a href="/events/{{ d.event_id }}">{{ d.ts|lt }}</a></td><td><span class="lv lv-{{ d.level }}">{{ d.level }}</span></td>
+      <td><a href="/rules/{{ d.rule_id }}">{{ d.title|vis(80) }}</a></td>
+      <td>{% for c in (d.cves or '').split(',') if c %}<span class="cve">{{ c }}</span> {% endfor %}</td>
+      <td><a href="/attacker?ip={{ d.src_ip|urlencode }}&amp;ssh=1"><code>{{ d.src_ip|vis }}</code></a></td><td>{{ d.proto }}</td><td>{{ d.event|vis }}</td>
+      <td class="sum"><code>{{ d.summary|vis(200) }}</code></td></tr>
+  {% else %}<tr><td colspan="8" class="muted">No matches</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, params|urlencode) }}
+{% endblock %}

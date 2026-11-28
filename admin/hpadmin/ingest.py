@@ -15,6 +15,7 @@ import threading
 import time
 from urllib.parse import unquote_plus, urlsplit
 
+from . import detect
 from .webanalysis import compute_tags, header_map
 
 MAX_LINE = 2 * 1024 * 1024
@@ -150,6 +151,7 @@ class Store:
         for col in ("smb", "ldap", "winrm", "win_auth"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE ip_stats ADD COLUMN {col} INTEGER DEFAULT 0")
+        detect.init(conn)
         conn.commit()
         conn.close()
 
@@ -169,6 +171,7 @@ class Ingestor(threading.Thread):
         self.base = os.path.join(self.log_dir, "events.jsonl")
         self.key = sources[0][0]
         self.conn = sqlite3.connect(store.db_path, check_same_thread=False, timeout=30)
+        self.detector = detect.Detector(self.conn)
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.inserted = 0
         self.last_error = ""
@@ -219,6 +222,7 @@ class Ingestor(threading.Thread):
         return off
 
     def poll(self) -> None:
+        self.detector.refresh()
         for key, d in self.sources:
             self.key, self.log_dir, self.base = key, d, os.path.join(d, "events.jsonl")
             self._poll_one()
@@ -266,6 +270,7 @@ class Ingestor(threading.Thread):
             with self.conn:
                 self.conn.execute("DELETE FROM events WHERE id < ?", (row[0] - self.store.max_events,))
                 self.conn.execute("DELETE FROM web_req WHERE id < ?", (row[0] - self.store.max_events,))
+                self.conn.execute("DELETE FROM detections WHERE event_id < ?", (row[0] - self.store.max_events,))
             # IOC table bounded too (keep the most recently seen)
             with self.conn:
                 self.conn.execute(
@@ -293,6 +298,10 @@ class Ingestor(threading.Thread):
             (ts, proto, event, src_ip, sess, summarize(ev), raw),
         )
         self.inserted += 1
+        try:
+            self.detector.on_event(cur.lastrowid, ev, ts, proto, event, src_ip, summarize(ev))
+        except Exception:
+            pass
         if proto in ("http", "https") and event in ("request", "raw"):
             try:
                 self._web_row(cur.lastrowid, ev, ts, proto, event, src_ip)

@@ -5,7 +5,9 @@ Security model
 * Published by docker on 127.0.0.1 only (see docker-compose.yml).  In addition
   the Host header must be a loopback name (blocks DNS-rebinding attacks).
 * HTTP Basic authentication (constant time compare, failure throttling).
-* Only GET/HEAD; the UI never changes state -> no CSRF surface.
+* Only GET/HEAD, except rule management (POST /rules/...) which requires a
+  loopback Origin/Referer plus a CSRF token, and the MCP endpoint (POST /mcp)
+  which uses a separate bearer token.
 * All attacker supplied data is rendered through Jinja2 autoescaping plus a
   filter that makes control / bidi / zero-width characters visible.  No
   attacker data is ever emitted as a link, attribute URL, or script.
@@ -22,6 +24,7 @@ import math
 import os
 import secrets
 import sys
+import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -31,6 +34,8 @@ from aiohttp import web
 
 from .ingest import Ingestor, Store, _b64, _valid_ip
 from . import webanalysis as wa
+from .mcp import MCPServer
+from .ruleviews import RuleViews
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = 50
@@ -149,6 +154,26 @@ def _lane(method: str) -> str:
 
 
 # ----------------------------------------------------------- auth / headers
+def load_mcp_token(data_dir: str) -> str | None:
+    if os.environ.get("MCP_ENABLED", "true").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    tok = os.environ.get("MCP_TOKEN", "").strip()
+    if tok:
+        if len(tok) < 24:
+            print("[admin] WARNING: MCP_TOKEN shorter than 24 characters", file=sys.stderr, flush=True)
+        return tok
+    path = os.path.join(data_dir, "mcp_token")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    tok = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(tok + "\n")
+    print(f"[admin] generated MCP token (stored in {path}); also shown on /mcp-setup", flush=True)
+    return tok
+
+
 def load_credentials(data_dir: str) -> tuple[str, str]:
     user = os.environ.get("ADMIN_USER", "admin")[:64] or "admin"
     pw = os.environ.get("ADMIN_PASSWORD", "")
@@ -185,27 +210,69 @@ class AuthFailures:
         self.fail.append(time.time())
 
 
-def make_middlewares(user: str, pw: str):
+def _host_only(value: str) -> str:
+    value = value or ""
+    if value.startswith("["):
+        return value.split("]")[0] + "]"
+    return value.rsplit(":", 1)[0]
+
+
+def _origin_ok(request: web.Request, required: bool) -> bool:
+    """Origin (or Referer) must name a loopback host; blocks CSRF and DNS rebinding."""
+    from urllib.parse import urlsplit
+    src = request.headers.get("Origin") or request.headers.get("Referer")
+    if not src or src == "null":
+        return not required
+    try:
+        host = urlsplit(src).hostname or ""
+    except ValueError:
+        return False
+    return host.lower() in LOOPBACK_HOSTS or f"[{host.lower()}]" in LOOPBACK_HOSTS
+
+
+def csrf_token(pw: str) -> str:
+    return hmac.new(pw.encode(), b"obscura-csrf-v1", "sha256").hexdigest()[:40]
+
+
+def make_middlewares(user: str, pw: str, mcp_token: str | None):
     failures = AuthFailures()
     expected = base64.b64encode(f"{user}:{pw}".encode()).decode()
+    csrf = csrf_token(pw)
 
     @web.middleware
     async def security(request: web.Request, handler):
         try:
-            if request.method not in ("GET", "HEAD"):
+            path = request.path
+            is_mcp = path == "/mcp"
+            if request.method not in ("GET", "HEAD") and not (
+                    request.method == "POST" and (is_mcp or path.startswith("/rules/"))):
                 raise web.HTTPMethodNotAllowed(request.method, ["GET", "HEAD"])
-            host = (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") \
-                else (request.host or "").split("]")[0] + "]"
-            if host.lower() not in LOOPBACK_HOSTS:
+            if _host_only(request.host).lower() not in LOOPBACK_HOSTS:
                 raise web.HTTPMisdirectedRequest(text="host not allowed")
-            auth = request.headers.get("Authorization", "")
             if failures.blocked():
                 raise web.HTTPTooManyRequests(text="too many failed logins, retry later")
-            token = auth[6:] if auth.startswith("Basic ") else ""
-            if not hmac.compare_digest(token.encode(), expected.encode()):
-                if auth:
-                    failures.add()
-                raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="obscura-admin", charset="UTF-8"'})
+            auth = request.headers.get("Authorization", "")
+            if is_mcp:
+                if not mcp_token:
+                    raise web.HTTPNotFound()
+                if not _origin_ok(request, required=False):
+                    raise web.HTTPForbidden(text="origin not allowed")
+                token = auth[7:] if auth.startswith("Bearer ") else ""
+                if not hmac.compare_digest(token.encode(), mcp_token.encode()):
+                    if auth:
+                        failures.add()
+                    raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Bearer realm="obscura-mcp"'})
+            else:
+                token = auth[6:] if auth.startswith("Basic ") else ""
+                if not hmac.compare_digest(token.encode(), expected.encode()):
+                    if auth:
+                        failures.add()
+                    raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="obscura-admin", charset="UTF-8"'})
+                if request.method == "POST":
+                    form = await request.post()
+                    if not _origin_ok(request, required=True) or not hmac.compare_digest(
+                            str(form.get("csrf", "")).encode(), csrf.encode()):
+                        raise web.HTTPForbidden(text="CSRF check failed")
             resp = await handler(request)
         except web.HTTPException as exc:
             resp = exc
@@ -694,8 +761,34 @@ def build_app() -> web.Application:
     ingestor = Ingestor(store, sources)
     ingestor.start()
     user, pw = load_credentials(data_dir)
-    app = web.Application(middlewares=make_middlewares(user, pw), client_max_size=1024)
+    mcp_token = load_mcp_token(data_dir)
+    app = web.Application(middlewares=make_middlewares(user, pw, mcp_token), client_max_size=256 * 1024)
     v = Views(store, ingestor)
+    v.env.globals["csrf"] = csrf_token(pw)
+    lock = threading.Lock()
+    port = os.environ.get("ADMIN_PUBLIC_PORT", "8088")
+    mcp_info = {"enabled": bool(mcp_token), "url": f"http://127.0.0.1:{port}/mcp", "token": mcp_token or ""}
+    rv = RuleViews(v, store, lock, mcp_info)
+    app.add_routes(rv.routes())
+    if mcp_token:
+        server = MCPServer(store, lock)
+
+        async def mcp_post(request: web.Request) -> web.Response:
+            try:
+                msg = json.loads(await request.text())
+            except ValueError:
+                return web.json_response(MCPServer._err(None, -32700, "parse error"), status=400)
+            if isinstance(msg, list):
+                return web.json_response(MCPServer._err(None, -32600, "batching is not supported"), status=400)
+            out = server.handle(msg)
+            if out is None:
+                return web.Response(status=202)
+            return web.json_response(out, dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
+        async def mcp_other(request: web.Request) -> web.Response:
+            raise web.HTTPMethodNotAllowed(request.method, ["POST"])
+
+        app.add_routes([web.post("/mcp", mcp_post), web.get("/mcp", mcp_other)])
     app.add_routes([
         web.get("/", v.dashboard),
         web.get("/events", v.events),

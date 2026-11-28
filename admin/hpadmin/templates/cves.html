@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>CVE coverage <small>CVEs referenced by rules (tag cve.YYYY-NNNN), with detection counts</small></h2>
+<table class="grid">
+  <tr><th>CVE</th><th>Hits</th><th>Last hit</th><th>Enabled rules</th><th>Rules</th></tr>
+  {% for c in rows %}
+  <tr id="{{ c.cve }}"><td class="nw"><span class="cve">{{ c.cve }}</span> <a class="muted small" href="https://nvd.nist.gov/vuln/detail/{{ c.cve }}" rel="noreferrer noopener" target="_blank">NVD ↗</a></td>
+      <td><a href="/detections?cve={{ c.cve|urlencode }}">{{ c.hits }}</a></td><td class="nw">{{ c.last|lt if c.last else '—' }}</td><td>{{ c.enabled }} / {{ c.rules|length }}</td>
+      <td>{% for r in c.rules %}<a href="/rules/{{ r.id }}">{{ r.title|vis(80) }}</a> <span class="st st-{{ r.status }}">{{ r.status }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No rule references a CVE yet</td></tr>{% endfor %}
+</table>
+{% endblock %}

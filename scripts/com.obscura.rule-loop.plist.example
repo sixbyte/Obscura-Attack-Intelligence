@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS: run the LLM detection loop every 6 hours.
+     1. replace /PATH/TO/Obscura-Attack-Intelligence with your clone
+     2. cp scripts/com.obscura.rule-loop.plist.example ~/Library/LaunchAgents/com.obscura.rule-loop.plist
+     3. launchctl load ~/Library/LaunchAgents/com.obscura.rule-loop.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.obscura.rule-loop</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>-lc</string>
+    <string>cd /PATH/TO/Obscura-Attack-Intelligence &amp;&amp; SINCE_HOURS=6 ./scripts/llm-rule-loop.sh</string></array>
+  <key>StartInterval</key><integer>21600</integer>
+  <key>StandardOutPath</key><string>/tmp/obscura-rule-loop.log</string>
+  <key>StandardErrorPath</key><string>/tmp/obscura-rule-loop.log</string>
+</dict>
+</plist>

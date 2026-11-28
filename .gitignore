@@ -31,3 +31,6 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+
+# --- LLM loop output ---
+llm-loop-logs/

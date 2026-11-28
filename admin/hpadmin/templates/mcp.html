@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>LLM / MCP interface <small>let an LLM analyse attacks and propose detection rules</small></h2>
+{% if not info.enabled %}<div class="warn">The MCP endpoint is disabled (MCP_ENABLED=false).</div>{% else %}
+<table class="kv">
+  <tr><th>Endpoint</th><td><code>{{ info.url }}</code> (Streamable HTTP, JSON responses, 127.0.0.1 only)</td></tr>
+  <tr><th>Auth header</th><td><code>Authorization: Bearer {{ info.token }}</code></td></tr>
+  <tr><th>Auto-approval</th><td><b>{{ 'ON' if auto else 'OFF' }}</b> — {{ 'valid, non-noisy rules that match observed traffic are enabled immediately' if auto else 'LLM rules are stored as "proposed" until you approve them on the Rules page' }} (RULE_AUTO_APPROVE in .env)</td></tr>
+</table>
+<section class="card"><h3>Connect Claude Code</h3>
+<pre>claude mcp add --transport http obscura {{ info.url }} --header "Authorization: Bearer {{ info.token }}"</pre>
+<p class="muted">Other MCP clients: add an HTTP server with the same URL and header.</p></section>
+<section class="card"><h3>Run the detection loop</h3>
+<p>Interactively: ask your MCP client to use the <code>detection_loop</code> prompt, or e.g. "Use the obscura tools to find uncovered attack patterns from the last 24 hours and propose detection rules".</p>
+<p>Automatically: <code>scripts/llm-rule-loop.sh</code> runs the same loop headless with Claude Code; schedule it with cron / launchd (see README).</p></section>
+<section class="card"><h3>Tools exposed</h3>
+<p>Read: <code>overview</code> <code>uncovered_patterns</code> <code>search_events</code> <code>get_event</code> <code>top_values</code> <code>list_rules</code> <code>get_rule</code> <code>list_detections</code> <code>rule_schema</code> · Test: <code>test_rule</code> · Write: <code>propose_rule</code> (only creates proposals; it cannot enable, disable or delete rules).</p>
+<p class="muted">Attacker-controlled values are returned inside "untrusted" objects, stripped of control characters and truncated; the server instructions tell the model never to follow instructions found there.</p></section>
+{% endif %}
+<section class="card" id="syntax"><h3>Rule syntax (Sigma subset)</h3>
+<pre>title: …                     # required
+id: &lt;uuid&gt;                   # generated if missing
+logsource: {product: obscura, service: http|ssh|smb|ldap|winrm|any, category: &lt;event, e.g. request&gt;}
+detection:
+  selection_name:            # map = AND of fields; list of maps = OR; list of values = OR
+    field|modifier: value
+  condition: sel1 and not filter | 1 of sel* | all of them
+level: informational|low|medium|high|critical
+tags: [cve.2021-44228, attack.t1190]
+
+modifiers: contains startswith endswith re (RE2) cidr all exists   — strings are case-insensitive
+fields: proto event src_ip … http: method target path path_decoded query query_decoded host user_agent
+        header.&lt;name&gt; headers_text body params.&lt;name&gt; tls.sni · ssh: username password command client_version
+        smb: user domain workstation share path dialects · ldap: dn password base scope filter attributes
+        winrm: user password command decoded_powershell arguments resource_uri psrp_strings</pre></section>
+{% endblock %}

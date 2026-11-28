@@ -149,6 +149,14 @@ services:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-2000000}
+      ADMIN_PUBLIC_PORT: ${ADMIN_PORT:-8088}
+      ADMIN_TZ: ${ADMIN_TZ:-Asia/Tokyo}
+      # LLM detection engineering over MCP (POST /mcp, bearer token)
+      MCP_ENABLED: ${MCP_ENABLED:-true}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      RULE_AUTO_APPROVE: ${RULE_AUTO_APPROVE:-false}
+      RULE_BACKTEST_EVENTS: ${RULE_BACKTEST_EVENTS:-20000}
+      RULE_NOISY_RATIO: ${RULE_NOISY_RATIO:-0.2}
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro

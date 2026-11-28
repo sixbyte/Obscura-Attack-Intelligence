@@ -1,0 +1,172 @@
+"""Admin UI pages for detection rules, detections, CVE coverage and MCP setup."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+
+from aiohttp import web
+
+from . import detect
+from .rules import LEVELS, TEMPLATE
+
+PAGE = 50
+UUID_RX = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+class RuleViews:
+    def __init__(self, views, store, lock, mcp_info: dict) -> None:
+        self.v = views
+        self.lock = lock
+        self.rw = sqlite3.connect(store.db_path, check_same_thread=False, timeout=30)
+        self.rw.row_factory = sqlite3.Row
+        self.mcp_info = mcp_info
+
+    def q(self, sql, args=()):
+        return self.rw.execute(sql, args).fetchall()
+
+    def routes(self) -> list:
+        return [
+            web.get("/rules", self.rules),
+            web.get("/rules/new", self.new_form),
+            web.post("/rules/new", self.new_post),
+            web.get(r"/rules/{rid:" + UUID_RX + "}", self.rule),
+            web.post(r"/rules/{rid:" + UUID_RX + "}/status", self.status_post),
+            web.post(r"/rules/{rid:" + UUID_RX + "}/edit", self.edit_post),
+            web.post(r"/rules/{rid:" + UUID_RX + "}/delete", self.delete_post),
+            web.get("/detections", self.detections),
+            web.get("/cves", self.cves),
+            web.get("/mcp-setup", self.mcp_setup),
+        ]
+
+    # ----------------------------------------------------------------- list
+    async def rules(self, request: web.Request) -> web.Response:
+        f = {k: request.query.get(k, "")[:100] for k in ("status", "cve", "q", "service", "source", "level")}
+        where, args = [], []
+        if f["status"] in ("proposed", "enabled", "disabled", "rejected"):
+            where.append("status=?"); args.append(f["status"])
+        if f["cve"]:
+            where.append("(',' || cves || ',') LIKE ? ESCAPE '\\'"); args.append(_like("," + f["cve"].upper() + ","))
+        if f["q"]:
+            where.append("(title LIKE ? ESCAPE '\\' OR yaml LIKE ? ESCAPE '\\')"); args += [_like(f["q"])] * 2
+        if f["service"]:
+            where.append("service=?"); args.append(f["service"])
+        if f["source"]:
+            where.append("source=?"); args.append(f["source"])
+        if f["level"] in LEVELS:
+            where.append("level=?"); args.append(f["level"])
+        w = ("WHERE " + " AND ".join(where)) if where else ""
+        page = max(1, min(100000, int(request.query.get("page", "1")) if request.query.get("page", "1").isdigit() else 1))
+        rows = self.q(f"""SELECT * FROM rules {w} ORDER BY CASE status WHEN 'proposed' THEN 0 WHEN 'enabled' THEN 1
+                          WHEN 'disabled' THEN 2 ELSE 3 END, updated DESC LIMIT ? OFFSET ?""",
+                      (*args, PAGE + 1, (page - 1) * PAGE))
+        counts = {r["status"]: r["n"] for r in self.q("SELECT status, COUNT(*) n FROM rules GROUP BY status")}
+        det24 = self.q("SELECT COUNT(*) FROM detections WHERE ts >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')")[0][0]
+        return self.v.render("rules.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, f=f, counts=counts,
+                             det24=det24, auto=detect.auto_approve(), levels=LEVELS, nav="rules",
+                             params={k: v for k, v in f.items() if v})
+
+    async def rule(self, request: web.Request, result: dict | None = None, draft: str | None = None):
+        rid = request.match_info["rid"]
+        rows = self.q("SELECT * FROM rules WHERE id=?", (rid,))
+        if not rows:
+            raise web.HTTPNotFound()
+        r = rows[0]
+        try:
+            val = json.loads(r["validation"] or "{}")
+        except ValueError:
+            val = {}
+        dets = self.q("SELECT * FROM detections WHERE rule_id=? ORDER BY ts DESC LIMIT 100", (rid,))
+        ips = self.q("SELECT src_ip, COUNT(*) n, MAX(ts) last FROM detections WHERE rule_id=? GROUP BY src_ip "
+                     "ORDER BY n DESC LIMIT 20", (rid,))
+        return self.v.render("rule.html", r=r, val=val, dets=dets, ips=ips, result=result,
+                             draft=draft if draft is not None else r["yaml"], nav="rules")
+
+    # ------------------------------------------------------------- create
+    async def new_form(self, request: web.Request, result: dict | None = None, draft: str | None = None):
+        return self.v.render("rule_new.html", draft=draft or TEMPLATE.format(id=uuid.uuid4()), result=result,
+                             nav="rules")
+
+    async def new_post(self, request: web.Request):
+        form = await request.post()
+        text = str(form.get("yaml", ""))[:32768]
+        with self.lock:
+            if form.get("op") == "test":
+                res = detect.validate(self.rw, text)
+                res.pop("_rule", None)
+                return await self.new_form(request, res, text)
+            res = detect.save(self.rw, text, source="human", rationale=str(form.get("rationale", ""))[:4000])
+        if not res.get("ok"):
+            return await self.new_form(request, res, text)
+        raise web.HTTPSeeOther(f"/rules/{res['id']}")
+
+    async def edit_post(self, request: web.Request):
+        rid = request.match_info["rid"]
+        form = await request.post()
+        text = str(form.get("yaml", ""))[:32768]
+        with self.lock:
+            if form.get("op") == "test":
+                res = detect.validate(self.rw, text)
+                res.pop("_rule", None)
+                return await self.rule(request, res, text)
+            res = detect.save(self.rw, text, source="human", replace_id=rid,
+                              rationale=str(form.get("rationale", ""))[:4000])
+        if not res.get("ok"):
+            return await self.rule(request, res, text)
+        raise web.HTTPSeeOther(f"/rules/{rid}")
+
+    async def status_post(self, request: web.Request):
+        rid = request.match_info["rid"]
+        form = await request.post()
+        with self.lock:
+            detect.set_status(self.rw, rid, str(form.get("status", "")))
+        back = str(form.get("back", ""))
+        raise web.HTTPSeeOther("/rules" if back == "list" else f"/rules/{rid}")
+
+    async def delete_post(self, request: web.Request):
+        with self.lock:
+            detect.delete(self.rw, request.match_info["rid"])
+        raise web.HTTPSeeOther("/rules")
+
+    # --------------------------------------------------------- detections
+    async def detections(self, request: web.Request):
+        f = {k: request.query.get(k, "")[:100] for k in ("rule", "cve", "ip", "level")}
+        where, args = [], []
+        if f["rule"]:
+            where.append("d.rule_id=?"); args.append(f["rule"])
+        if f["cve"]:
+            where.append("(',' || r.cves || ',') LIKE ? ESCAPE '\\'"); args.append(_like("," + f["cve"].upper() + ","))
+        if f["ip"]:
+            where.append("d.src_ip=?"); args.append(f["ip"])
+        if f["level"] in LEVELS:
+            where.append("r.level=?"); args.append(f["level"])
+        w = ("WHERE " + " AND ".join(where)) if where else ""
+        page = int(request.query.get("page", "1")) if request.query.get("page", "1").isdigit() else 1
+        page = max(1, min(page, 100000))
+        rows = self.q(f"""SELECT d.*, r.title, r.level, r.cves FROM detections d LEFT JOIN rules r ON r.id=d.rule_id
+                          {w} ORDER BY d.ts DESC LIMIT ? OFFSET ?""", (*args, PAGE + 1, (page - 1) * PAGE))
+        top = self.q(f"""SELECT r.id, r.title, r.level, r.cves, COUNT(*) n, COUNT(DISTINCT d.src_ip) ips, MAX(d.ts) last
+                         FROM detections d JOIN rules r ON r.id=d.rule_id {w} GROUP BY r.id ORDER BY n DESC LIMIT 20""",
+                     args)
+        return self.v.render("detections.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, f=f, top=top,
+                             levels=LEVELS, nav="detections", params={k: v for k, v in f.items() if v})
+
+    async def cves(self, request: web.Request):
+        cov: dict = {}
+        for r in self.q("SELECT id, title, status, level, cves, hits, last_hit FROM rules WHERE cves != ''"):
+            for c in r["cves"].split(","):
+                e = cov.setdefault(c, {"cve": c, "rules": [], "hits": 0, "last": "", "enabled": 0})
+                e["rules"].append(r)
+                e["hits"] += r["hits"] or 0
+                e["enabled"] += r["status"] == "enabled"
+                if (r["last_hit"] or "") > e["last"]:
+                    e["last"] = r["last_hit"] or ""
+        rows = sorted(cov.values(), key=lambda e: (-e["hits"], e["cve"]))
+        return self.v.render("cves.html", rows=rows, nav="cves")
+
+    async def mcp_setup(self, request: web.Request):
+        return self.v.render("mcp.html", info=self.mcp_info, auto=detect.auto_approve(), nav="mcp")

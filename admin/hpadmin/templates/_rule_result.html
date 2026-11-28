@@ -1,0 +1,12 @@
+{% if result %}
+<section class="card {{ 'okbox' if result.ok and not result.warnings else ('warnbox' if result.ok else 'errbox') }}">
+  {% if not result.ok %}<h3>Invalid rule</h3><p><code>{{ result.error|vis(2000) }}</code></p>
+  {% else %}<h3>Valid rule{% if result.status is defined %} — saved as {{ result.status }}{% endif %}</h3>
+    {% for w in result.warnings %}<p class="muted">⚠ {{ w|vis(500) }}</p>{% endfor %}
+    {% set bt = result.backtest %}
+    <p>Backtest: <b>{{ bt.hits }}</b> matches in {{ bt.scanned }} recent in-scope events ({{ '%.1f'|format(bt.ratio * 100) }}%), {{ bt.distinct_ips }} source IPs, {{ bt.ms }} ms{% if bt.noisy %} — <b>noisy</b>{% endif %}</p>
+    {% if bt.samples %}<table class="grid"><tr><th>Event</th><th>Time</th><th>proto</th><th>event</th><th>Source</th><th>Summary</th></tr>
+    {% for s in bt.samples %}<tr><td><a href="/events/{{ s.event_id }}">{{ s.event_id }}</a></td><td class="nw">{{ s.ts|lt }}</td><td>{{ s.proto }}</td><td>{{ s.event|vis }}</td><td><code>{{ s.src_ip|vis }}</code></td><td class="sum"><code>{{ s.summary|vis(200) }}</code></td></tr>{% endfor %}</table>{% endif %}
+  {% endif %}
+</section>
+{% endif %}

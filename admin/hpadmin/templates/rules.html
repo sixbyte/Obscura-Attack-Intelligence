@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% macro status_form(r, status, label, cls="") -%}
+<form method="post" action="/rules/{{ r.id }}/status" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="back" value="list"><button class="{{ cls }}">{{ label }}</button></form>
+{%- endmacro %}
+{% block body %}
+<h2>Detection rules <small>Sigma-style rules evaluated against every event · {{ det24 }} detections in the last 24 h</small></h2>
+<div class="chips">
+  <a href="/rules" class="{{ 'on' if not f.status else '' }}">All</a>
+  {% for s in ["proposed", "enabled", "disabled", "rejected"] %}<a href="/rules?status={{ s }}" class="{{ 'on' if f.status == s else '' }}">{{ s }} <small>{{ counts.get(s, 0) }}</small></a>{% endfor %}
+  <span class="sep">Auto-approval of LLM rules: <b>{{ 'ON' if auto else 'OFF' }}</b> (RULE_AUTO_APPROVE)</span>
+  <a class="btn" href="/rules/new">+ New rule</a>
+</div>
+<form class="filters" method="get" action="/rules">
+  <input type="hidden" name="status" value="{{ f.status }}">
+  <input name="q" placeholder="Search title / YAML" value="{{ f.q }}">
+  <input name="cve" placeholder="CVE-YYYY-NNNN" value="{{ f.cve }}" size="16">
+  <select name="service"><option value="">Service: all</option>
+    {% for s in ["http", "ssh", "smb", "ldap", "winrm", "any"] %}<option value="{{ s }}" {{ 'selected' if f.service == s else '' }}>{{ s }}</option>{% endfor %}</select>
+  <select name="level"><option value="">Level: all</option>
+    {% for l in levels %}<option value="{{ l }}" {{ 'selected' if f.level == l else '' }}>{{ l }}</option>{% endfor %}</select>
+  <select name="source"><option value="">Source: all</option>
+    {% for s in ["mcp", "human"] %}<option value="{{ s }}" {{ 'selected' if f.source == s else '' }}>{{ 'LLM (MCP)' if s == 'mcp' else 'human' }}</option>{% endfor %}</select>
+  <button>Filter</button> <a href="/rules">Clear</a>
+</form>
+<table class="grid">
+  <tr><th>Status</th><th>Level</th><th>Title</th><th>Service</th><th>CVE</th><th>ATT&amp;CK</th><th>Source</th><th>Hits</th><th>Last hit</th><th>Updated</th><th></th></tr>
+  {% for r in rows %}
+  <tr><td><span class="st st-{{ r.status }}">{{ r.status }}</span></td><td><span class="lv lv-{{ r.level }}">{{ r.level }}</span></td>
+      <td class="sum"><a href="/rules/{{ r.id }}">{{ r.title|vis(160) }}</a></td><td>{{ r.service }}</td>
+      <td>{% for c in (r.cves or '').split(',') if c %}<a class="cve" href="/rules?cve={{ c|urlencode }}">{{ c }}</a> {% endfor %}</td>
+      <td class="small">{{ (r.attack or '')|replace(',', ' ')|replace('attack.', '') }}</td>
+      <td>{{ 'LLM' if r.source == 'mcp' else r.source }}</td>
+      <td><a href="/detections?rule={{ r.id }}">{{ r.hits }}</a></td><td class="nw">{{ r.last_hit|lt if r.last_hit else '—' }}</td>
+      <td class="nw">{{ r.updated|lt }}</td>
+      <td class="nw">{% if r.status in ('proposed', 'disabled', 'rejected') %}{{ status_form(r, 'enabled', 'Enable' if r.status != 'proposed' else 'Approve', 'ok') }}{% endif %}
+        {% if r.status == 'enabled' %}{{ status_form(r, 'disabled', 'Disable') }}{% endif %}
+        {% if r.status == 'proposed' %}{{ status_form(r, 'rejected', 'Reject', 'bad') }}{% endif %}</td></tr>
+  {% else %}<tr><td colspan="11" class="muted">No rules yet. Add one, or let an LLM propose rules through the <a href="/mcp-setup">MCP interface</a>.</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, params|urlencode) }}
+{% endblock %}

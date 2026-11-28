@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>New detection rule <small>Sigma subset · see <a href="/mcp-setup#syntax">syntax</a></small></h2>
+{% include "_rule_result.html" %}
+<form method="post" action="/rules/new" class="ruleform">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <textarea name="yaml" rows="30" spellcheck="false">{{ draft }}</textarea>
+  <input name="rationale" placeholder="Why this rule (optional)" size="80">
+  <div><button name="op" value="test">Validate &amp; backtest</button> <button name="op" value="save" class="ok">Save (as proposed)</button> <a href="/rules">Cancel</a></div>
+</form>
+{% endblock %}

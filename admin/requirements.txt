@@ -1,3 +1,5 @@
 aiohttp==3.14.5
 Jinja2==3.1.6
 MarkupSafe==3.0.3
+PyYAML==6.0.4
+google-re2==1.1.20251105

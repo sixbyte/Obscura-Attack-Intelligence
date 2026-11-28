@@ -58,12 +58,76 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - **Web analysis**: request list filterable by IP, method, path, Host, UA, Content-Type, attack tag, time range and full-text search over headers/body, with top paths / IPs / UAs. The detail page shows the raw / decoded / double-decoded path, GET parameters (raw and decoded), POST body parameters (form / JSON / multipart down to file names), all headers in received order, a hex dump of the body, and links to the previous/next request from the same IP.
 - **Attacker timeline**: pick an IP to see a scatter timeline, request-interval distribution and statistics, hour-of-day distribution, "phases" split by idle time, and every request in time order (with time since the previous request and elapsed time within the phase). SSH / SMB / LDAP / WinRM activity can be overlaid.
 - **SMB/LDAP/WinRM**: captured NTLM hashes (hashcat format), cleartext credentials, NTLM users and workstations, SMB shares and files, LDAP filters and base DNs, WinRM commands, and an event list.
+- **Rules / Detections / CVEs / LLM-MCP**: see [Detection rules and LLM-assisted detection engineering](#detection-rules-and-llm-assisted-detection-engineering).
 - **Events**: filter by protocol, event type, IP and keyword. The detail page shows headers, payload as text and hex dump, and the raw JSON.
 - **SSH sessions**: session list and a terminal-style transcript (commands and output).
 - **IOCs**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` with counts and first/last seen, exportable as CSV / JSON.
 - **Source IPs**: per-IP counts for Web / SSH / SMB / LDAP / WinRM.
 
 Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`).
+
+## Detection rules and LLM-assisted detection engineering
+
+Every event is evaluated against the enabled detection rules as it is ingested. Matches are listed on **Detections**, rules on **Rules**, and **CVEs** shows which CVEs are covered and how often they fired.
+
+### Rule format: a Sigma subset
+Rules are written in a subset of [Sigma](https://github.com/SigmaHQ/sigma) (YAML) instead of Suricata/Snort:
+
+- The honeypot produces structured events (decoded HTTP requests, SSH commands, SMB opens, LDAP filters, WinRM commands), not packets. Sigma is the open standard for detections on events; Suricata/Snort describe packets and flows and cannot express e.g. "an LDAP search with this filter" or "a decoded PowerShell command".
+- One syntax covers every protocol, and fields are named after the event fields (`path_decoded`, `header.user-agent`, `command`, `filter`, `decoded_powershell` …).
+- CVE and MITRE ATT&CK references are native tags (`cve.2021-44228`, `attack.t1190`), which drive the CVE view.
+- It is easy for both people and LLMs to read, write and review, and rules can be shared with SIEM pipelines that already use Sigma.
+
+```yaml
+title: Log4Shell JNDI lookup in HTTP request
+logsource: {product: obscura, service: http, category: request}   # service: http|ssh|smb|ldap|winrm|any
+detection:
+  jndi:                                  # a list of maps = OR, a map = AND of its fields
+    - target|contains: '${jndi:'
+    - headers_text|contains: '${jndi:'
+    - body|contains: '${jndi:'
+  condition: jndi                        # and / or / not / ( ) / 1 of sel* / all of them
+level: critical                          # informational|low|medium|high|critical
+tags: [cve.2021-44228, attack.t1190]
+```
+
+Modifiers: `contains` `startswith` `endswith` `re` `cidr` `all` `exists` (string matching is case-insensitive). The full field list is on the **LLM/MCP** page.
+
+Safety of the engine: YAML is loaded with `safe_load` and size-limited; regular expressions run on **RE2** (linear time, no ReDoS); values, selections and condition depth are bounded; evaluation only compares strings. Every save runs a **validation + backtest** over recent events (`RULE_BACKTEST_EVENTS`, default 20 000) that reports the match count, distinct IPs and flags **noisy** rules (more than `RULE_NOISY_RATIO` of in-scope events).
+
+Rule states: `proposed` → `enabled` / `rejected`, and `enabled` ⇄ `disabled`. Rules can be created, tested, edited, approved and deleted on the **Rules** page (POST forms protected by a loopback Origin check and a CSRF token).
+
+### MCP interface
+The admin app exposes an [MCP](https://modelcontextprotocol.io) server at `http://127.0.0.1:${ADMIN_PORT}/mcp` (Streamable HTTP). It is reachable on 127.0.0.1 only and requires `Authorization: Bearer <MCP_TOKEN>` (generated on first start and shown on the **LLM/MCP** page; set `MCP_TOKEN` to choose one, `MCP_ENABLED=false` to turn it off).
+
+| Tool | Purpose |
+|---|---|
+| `overview` | event counts by protocol/event, rule status, recent detections |
+| `uncovered_patterns` | groups recent events that **no rule detects yet**, ranked by distinct source IPs |
+| `search_events`, `get_event`, `top_values` | inspect observations |
+| `list_rules`, `get_rule`, `list_detections` | existing coverage |
+| `rule_schema` | syntax, fields, modifiers and an example |
+| `test_rule` | validate + backtest without storing |
+| `propose_rule` | store a rule as `proposed` (or `enabled` when auto-approval allows it) |
+
+The LLM can only read, test and propose. It cannot enable, disable or delete rules, and it has no other capabilities. Attacker-controlled values are returned inside `untrusted` objects, stripped of control/bidi characters and truncated, and the server instructions tell the model to treat them as data only (prompt-injection defence).
+
+Connect Claude Code:
+
+```bash
+claude mcp add --transport http obscura http://127.0.0.1:8088/mcp --header "Authorization: Bearer <MCP_TOKEN>"
+```
+
+### Automatic loop (attack → LLM → rule)
+`scripts/llm-rule-loop.sh` runs one headless pass with Claude Code: `uncovered_patterns` → inspect → write rule → `test_rule` → `propose_rule`, and saves a summary under `llm-loop-logs/`. The model is given **only** the Obscura MCP tools (no shell, files or web).
+
+```bash
+SINCE_HOURS=24 ./scripts/llm-rule-loop.sh
+```
+
+Schedule it with cron on Linux (`0 */6 * * * cd /path/to/repo && SINCE_HOURS=6 ./scripts/llm-rule-loop.sh`) or with launchd on macOS (`scripts/com.obscura.rule-loop.plist.example`). Claude Code must be logged in (`claude` → `/login`) or have `ANTHROPIC_API_KEY` set. Any other MCP client can run the same loop with the `detection_loop` prompt.
+
+`RULE_AUTO_APPROVE=false` (default): LLM rules wait for a person to approve them on the **Rules** page. `true`: a proposed rule is enabled immediately when it validates, matches at least one observed event and is not noisy; everything else still waits for review.
 
 ## Setup
 
@@ -117,7 +181,9 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 | Disk exhaustion / DoS | Log rotation (default 50 MB × 6), per-field length caps, HTTP header 32 KB / body 1 MB caps, connection timeouts, concurrent connection limits (global and per IP), SSH session / idle / command limits, virtual FS 4 MB per session, samples capped at 200 MB total, admin DB pruned beyond the maximum event count |
 | Parser attacks on SMB / LDAP / WinRM | Minimal in-house implementations with length/offset checks on every field. Frame caps (SMB 256 KB, LDAP 128 KB, WinRM header 16 KB / body 512 KB), LDAP filters limited to depth 24 and 600 nodes, per-connection command and time limits, no XML parser, no large server stacks such as impacket |
 | Compromise through the Windows services | There are no files, pipes, DCE/RPC or command execution (everything is refused or answered with canned output). Separate container and network (`hp-win0`, no NAT) from both the HTTP/SSH sensor and the admin UI |
-| ReDoS | The fake shell's `grep` uses substring matching only, no regular expressions |
+| ReDoS | The fake shell's `grep` uses substring matching only; detection rules use RE2 (linear time) |
+| Prompt injection via attacker data (LLM loop) | MCP returns attacker data in `untrusted` envelopes, sanitised and truncated; the LLM only has read / test / propose tools (no shell, file or web access in the provided loop); LLM rules are validated and backtested and, by default, need human approval |
+| Abuse of the MCP / rule endpoints | 127.0.0.1 only, bearer token (MCP) or Basic auth + CSRF token + loopback Origin (rule forms), shared lockout after repeated failures, request size 256 KB |
 | Spill-over from a compromised sensor to the admin UI | The admin container is on a separate network, not reachable from the sensors. Logs are mounted read-only; invalid JSON and oversized lines are discarded |
 
 ### Operational notes
@@ -148,6 +214,11 @@ sensor/credentials.txt        credentials accepted when SSH_AUTH_MODE=list
 admin/hpadmin/ingest.py       log ingestion and IOC extraction (SQLite)
 admin/hpadmin/webanalysis.py  web request parsing, attack tags, timeline maths
 admin/hpadmin/app.py          admin UI (aiohttp + Jinja2)
+admin/hpadmin/rules.py        detection rule engine (Sigma subset, RE2)
+admin/hpadmin/detect.py       rule storage, validation/backtest, detection
+admin/hpadmin/ruleviews.py    Rules / Detections / CVEs / MCP setup pages
+admin/hpadmin/mcp.py          MCP server (tools for LLM detection engineering)
+scripts/llm-rule-loop.sh      headless LLM detection loop (Claude Code)
 scripts/egress-firewall.sh    egress-blocking firewall rules (apply / remove / status / check)
 scripts/egress-guard.sh       entry point of the egress-guard service (apply + periodic re-check)
 scripts/Dockerfile.egress-guard  image for the egress-guard service
