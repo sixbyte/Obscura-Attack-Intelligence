@@ -1,0 +1,157 @@
+# Obscura Attack Intelligence
+#   HTTP/HTTPS/SSH + SMB/LDAP/WinRM honeypot sensors + localhost-only admin UI
+#   (compose project name "honeypot" is kept so existing volumes/data stay attached)
+#   Configure via .env (see .env.example)
+name: honeypot
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true                     # read-only root filesystem
+  cap_drop: [ALL]                     # drop all Linux capabilities
+  security_opt:
+    - no-new-privileges:true          # block privilege escalation (setuid etc.)
+  pids_limit: 256
+  ulimits:
+    nofile: { soft: 8192, hard: 8192 }
+    core: 0
+  tmpfs:
+    - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  sensor:
+    <<: *hardening
+    build: ./sensor
+    image: honeypot-sensor:local
+    hostname: ${SSH_HOSTNAME:-srv01}
+    mem_limit: ${SENSOR_MEM_LIMIT:-512m}
+    cpus: ${SENSOR_CPUS:-1.0}
+    ports:
+      # host ports are configurable in .env (container ports are unprivileged)
+      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-80}:8080/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-443}:8443/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${SSH_PORT:-22}:2222/tcp"
+    environment:
+      SENSOR_NAME: ${SENSOR_NAME:-sensor-1}
+      ENABLE_HTTP: ${ENABLE_HTTP:-true}
+      ENABLE_HTTPS: ${ENABLE_HTTPS:-true}
+      ENABLE_SSH: ${ENABLE_SSH:-true}
+      HTTP_SERVER_HEADER: ${HTTP_SERVER_HEADER:-Apache/2.4.58 (Ubuntu)}
+      TLS_CN: ${TLS_CN:-localhost}
+      SSH_VERSION: ${SSH_VERSION:-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10}
+      SSH_HOSTNAME: ${SSH_HOSTNAME:-srv01}
+      SSH_AUTH_MODE: ${SSH_AUTH_MODE:-any}
+      SSH_MIN_ATTEMPTS: ${SSH_MIN_ATTEMPTS:-1}
+      MAX_CONNS_TOTAL: ${MAX_CONNS_TOTAL:-512}
+      MAX_CONNS_PER_IP: ${MAX_CONNS_PER_IP:-16}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
+      LOG_BACKUPS: ${LOG_BACKUPS:-5}
+      QUARANTINE: ${QUARANTINE:-true}
+      QUARANTINE_MAX_TOTAL: ${QUARANTINE_MAX_TOTAL:-209715200}
+    volumes:
+      - sensor-data:/data          # SSH host keys / TLS cert / quarantined samples
+      - sensor-logs:/data/logs     # event log (JSONL)
+    networks: [hp_sensor]
+    dns: [127.0.0.1]               # no name resolution (also blocks DNS-based egress)
+
+  # SMB / LDAP / WinRM: isolated container, network and log (same image as the sensor)
+  winsensor:
+    <<: *hardening
+    image: honeypot-sensor:local
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hp.winmain"]
+    hostname: ${WIN_HOSTNAME:-FS01}
+    mem_limit: ${WIN_MEM_LIMIT:-384m}
+    cpus: ${WIN_CPUS:-1.0}
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${SMB_PORT:-445}:4445/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${LDAP_PORT:-389}:10389/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${LDAPS_PORT:-636}:10636/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${WINRM_PORT:-5985}:5985/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${WINRMS_PORT:-5986}:5986/tcp"
+    environment:
+      SENSOR_NAME: ${WIN_SENSOR_NAME:-winsensor-1}
+      TLS_CN: ${WIN_HOSTNAME:-FS01}.${WIN_DNS_DOMAIN:-corp.local}
+      WIN_DOMAIN: ${WIN_DOMAIN:-CORP}
+      WIN_DNS_DOMAIN: ${WIN_DNS_DOMAIN:-corp.local}
+      WIN_HOSTNAME: ${WIN_HOSTNAME:-FS01}
+      ENABLE_SMB: ${ENABLE_SMB:-true}
+      ENABLE_LDAP: ${ENABLE_LDAP:-true}
+      ENABLE_LDAPS: ${ENABLE_LDAPS:-true}
+      ENABLE_WINRM: ${ENABLE_WINRM:-true}
+      ENABLE_WINRMS: ${ENABLE_WINRMS:-true}
+      SMB_AUTH_MODE: ${SMB_AUTH_MODE:-guest}
+      SMB_SHARES: ${SMB_SHARES:-C$$,ADMIN$$,Users,Public,Backup}
+      LDAP_BIND_MODE: ${LDAP_BIND_MODE:-any}
+      WINRM_AUTH_MODE: ${WINRM_AUTH_MODE:-any}
+      MAX_CONNS_TOTAL: ${MAX_CONNS_TOTAL:-512}
+      MAX_CONNS_PER_IP: ${MAX_CONNS_PER_IP:-16}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
+      LOG_BACKUPS: ${LOG_BACKUPS:-5}
+      QUARANTINE: ${QUARANTINE:-true}
+      QUARANTINE_MAX_TOTAL: ${QUARANTINE_MAX_TOTAL:-209715200}
+    volumes:
+      - win-data:/data
+      - win-logs:/data/logs
+    networks: [hp_win]
+    dns: [127.0.0.1]
+    depends_on: [sensor]   # the image is built by the sensor service
+
+  admin:
+    <<: *hardening
+    build: ./admin
+    image: honeypot-admin:local
+    mem_limit: ${ADMIN_MEM_LIMIT:-512m}
+    cpus: ${ADMIN_CPUS:-1.0}
+    user: "10002:10002"
+    group_add: ["10001"]           # to read the sensor logs (group-readable)
+    ports:
+      # admin UI is published on host 127.0.0.1 only (never on external interfaces)
+      - "127.0.0.1:${ADMIN_PORT:-8088}:8000/tcp"
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-2000000}
+    volumes:
+      - sensor-logs:/sensor/logs:ro   # logs mounted read-only
+      - win-logs:/sensor/winlogs:ro
+      - admin-data:/data
+    networks: [hp_admin]
+    dns: [127.0.0.1]
+    depends_on: [sensor, winsensor]
+
+volumes:
+  sensor-data:
+  sensor-logs:
+  admin-data:
+  win-data:
+  win-logs:
+
+networks:
+  # sensor network: no inter-container traffic, no NAT (masquerade) = no egress
+  hp_sensor:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-sensor0
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config: [{ subnet: "${SENSOR_SUBNET:-172.31.250.0/24}" }]
+  # SMB/LDAP/WinRM network: separate from the HTTP/SSH sensor and the admin UI, no NAT
+  hp_win:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-win0
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config: [{ subnet: "${WIN_SUBNET:-172.31.252.0/24}" }]
+  # admin network: separate from the sensors (not mutually reachable)
+  hp_admin:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-admin0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${ADMIN_SUBNET:-172.31.251.0/24}" }]

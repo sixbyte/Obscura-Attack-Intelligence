@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<h2>Attacker timeline <small>Pick a source to analyse its attack flow, intervals and timing</small></h2>
+<form class="filters" method="get" action="/attacker">
+  <input name="ip" placeholder="Enter a source IP" size="20"> <button>Analyse</button>
+</form>
+<div class="chips">
+  <a href="/attacker" class="{{ 'on' if not sort else '' }}">By requests</a>
+  <a href="/attacker?sort=last" class="{{ 'on' if sort == 'last' else '' }}">By last seen</a>
+  <a href="/attacker?sort=first" class="{{ 'on' if sort == 'first' else '' }}">By first seen</a>
+  <a href="/attacker?sort=paths" class="{{ 'on' if sort == 'paths' else '' }}">By distinct paths</a>
+  <a href="/attacker?sort=span" class="{{ 'on' if sort == 'span' else '' }}">By active span</a>
+</div>
+<table class="grid">
+  <tr><th>Source IP</th><th>Requests</th><th>Paths</th><th>POST</th><th>UAs</th><th>First ({{ tz_label }})</th><th>Last</th><th>Active span</th><th></th></tr>
+  {% for r in rows %}
+  <tr><td><a href="/attacker?ip={{ r.ip|urlencode }}"><code>{{ r.ip|vis }}</code></a></td><td>{{ r.n }}</td><td>{{ r.paths }}</td><td>{{ r.posts }}</td><td>{{ r.uas }}</td>
+      <td class="nw">{{ r.first|lt }}</td><td class="nw">{{ r.last|lt }}</td><td>{{ r.span|dur }}</td>
+      <td><a href="/attacker?ip={{ r.ip|urlencode }}">Timeline</a> · <a href="/web?ip={{ r.ip|urlencode }}">List</a></td></tr>
+  {% else %}<tr><td colspan="9" class="muted">No data</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, {"sort": sort}|urlencode) }}
+{% endblock %}

@@ -1,0 +1,33 @@
+# --- secrets / local config (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+ssh_host_*
+admin_password
+
+# --- captured data, logs, samples, databases ---
+data/
+logs/
+quarantine/
+*.jsonl
+*.jsonl.*
+*.log
+*.sqlite3
+*.sqlite3-*
+*.db
+*.bin
+*.pcap
+*.pcapng
+
+# --- python / tooling ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.DS_Store

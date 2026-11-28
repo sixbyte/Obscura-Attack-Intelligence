@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<form class="filters" method="get" action="/sessions">
+  <input name="ip" placeholder="Source IP" value="{{ f.ip }}">
+  <label><input type="checkbox" name="login" value="1" {{ 'checked' if f.login == '1' else '' }}> Successful logins only</label>
+  <label><input type="checkbox" name="cmds" value="1" {{ 'checked' if f.cmds == '1' else '' }}> With commands only</label>
+  <button>Filter</button> <a href="/sessions">Clear</a>
+</form>
+<table class="grid">
+  <tr><th>Start (UTC)</th><th>Source</th><th>Client</th><th>Auth attempts</th><th>Login</th><th>User</th><th>Password</th><th>Commands</th><th>Files</th><th>Duration (s)</th><th></th></tr>
+  {% for s in rows %}
+  <tr><td class="nw">{{ s.start|vis }}</td><td><code>{{ s.src_ip|vis }}</code></td><td><code>{{ s.client_version|vis(60) }}</code></td>
+      <td>{{ s.auth_attempts }}</td><td>{{ '✔' if s.login else '' }}</td><td><code>{{ s.username|vis(40) }}</code></td>
+      <td><code>{{ s.password|vis(40) }}</code></td><td>{{ s.commands }}</td><td>{{ s.files }}</td><td>{{ s.duration if s.duration is not none else '' }}</td>
+      <td><a href="/sessions/{{ s.session|urlencode }}">Details</a></td></tr>
+  {% else %}<tr><td colspan="11" class="muted">No matches</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, f|urlencode) }}
+{% endblock %}

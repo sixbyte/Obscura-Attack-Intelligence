@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% macro bars(title, items, key) -%}
+<section class="card">
+  <h3>{{ title }}</h3>
+  {% if not items %}<p class="muted">No data</p>{% endif %}
+  <table class="top">
+  {% for it in items %}
+    <tr><td class="val">{% if it.value %}<a href="/web?{{ dict(params, **{key: it.value, 'page': ''})|urlencode }}"><code>{{ it.value|vis(110) }}</code></a>{% else %}<span class="muted">(empty)</span>{% endif %}</td>
+        <td class="bar"><svg width="90" height="10" aria-hidden="true"><rect width="{{ '%.1f'|format(it.pct * 0.9) }}" height="10" class="b-web"/></svg></td>
+        <td class="num">{{ it.count }}</td></tr>
+  {% endfor %}
+  </table>
+</section>
+{%- endmacro %}
+{% block body %}
+<h2>Web request analysis <small>times in {{ tz_label }}</small></h2>
+<form class="filters" method="get" action="/web">
+  <input name="ip" placeholder="Source IP" value="{{ f.ip }}" size="15">
+  <select name="method"><option value="">Method: all</option>
+    {% for m in methods %}<option value="{{ m.method }}" {{ 'selected' if f.method == m.method else '' }}>{{ m.method|vis(20) }} ({{ m.c }})</option>{% endfor %}</select>
+  <select name="proto"><option value="">http/https</option>
+    {% for p in ["http", "https"] %}<option value="{{ p }}" {{ 'selected' if f.proto == p else '' }}>{{ p }}</option>{% endfor %}</select>
+  <input name="path" placeholder="Path (substring)" value="{{ f.path }}">
+  <input name="host" placeholder="Host header" value="{{ f.host }}" size="12">
+  <input name="ua" placeholder="User-Agent" value="{{ f.ua }}" size="14">
+  <input name="ctype" placeholder="Content-Type" value="{{ f.ctype }}" size="12">
+  <select name="tag"><option value="">Attack tag: all</option>
+    {% for t in tag_names %}<option value="{{ t }}" {{ 'selected' if f.tag == t else '' }}>{{ t }}</option>{% endfor %}</select>
+  <input name="q" placeholder="Full-text search incl. headers/body" value="{{ f.q }}">
+  <label>From <input type="datetime-local" name="from" value="{{ f['from'] }}"></label>
+  <label>to <input type="datetime-local" name="to" value="{{ f.to }}"></label>
+  <button>Filter</button> <a href="/web">Clear</a>
+  {% if f.ip %}<a class="btn" href="/attacker?ip={{ f.ip|urlencode }}">Timeline for this source →</a>{% endif %}
+</form>
+<div class="tiles">
+  <div class="tile"><span>Matching requests</span><b>{{ total[0] }}</b></div>
+  <div class="tile"><span>Source IPs</span><b>{{ total[1] }}</b></div>
+  <div class="tile"><span>First</span><b class="sm">{{ total[2]|lt if total[2] else '—' }}</b></div>
+  <div class="tile"><span>Last</span><b class="sm">{{ total[3]|lt if total[3] else '—' }}</b></div>
+</div>
+{% if tag_counts %}<div class="chips"><span class="sep">Attack tags (heuristic):</span>
+  {% for t, c in tag_counts %}<a href="/web?{{ dict(params, tag=t, page='')|urlencode }}" class="{{ 'on' if f.tag == t else '' }}">{{ t }} <small>{{ c }}</small></a>{% endfor %}</div>{% endif %}
+<div class="cols">
+  {{ bars("Path", top_path, "path") }}
+  {{ bars("Source IP", top_ip, "ip") }}
+  {{ bars("Method", top_method, "method") }}
+  {{ bars("User-Agent", top_ua, "ua") }}
+</div>
+<section class="card">
+<table class="grid">
+  <tr><th>Time</th><th>Source</th><th></th><th>Method</th><th>Path</th><th>Query</th><th>Body</th><th>Host</th><th>User-Agent</th><th>Tags</th></tr>
+  {% for r in rows %}
+  <tr><td class="nw"><a href="/web/{{ r.id }}">{{ r.ts|lt }}</a></td>
+      <td class="nw"><a href="/attacker?ip={{ r.ip|urlencode }}" title="Timeline"><code>{{ r.ip|vis }}</code></a></td>
+      <td>{{ r.proto|vis }}</td><td><span class="mt {{ 'm-' ~ (r.method|lower if r.method in ['GET','POST','HEAD'] else 'other') }}">{{ r.method|vis(16) }}</span></td>
+      <td class="sum"><a href="/web/{{ r.id }}"><code>{{ r.path|vis(160) }}</code></a></td>
+      <td class="sum"><code>{{ r.query|vis(120) }}</code>{% if r.nparams %} <small class="muted">({{ r.nparams }})</small>{% endif %}</td>
+      <td class="nw">{{ r.body_len if r.body_len else '' }}</td>
+      <td><code>{{ r.host|vis(40) }}</code></td><td class="sum"><code>{{ r.ua|vis(70) }}</code></td>
+      <td>{% for t in (r.tags or '').split(',') if t %}<span class="tag">{{ t }}</span>{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="10" class="muted">No matches</td></tr>{% endfor %}
+</table>
+</section>
+{{ pager(page, more, params|urlencode) }}
+{% endblock %}

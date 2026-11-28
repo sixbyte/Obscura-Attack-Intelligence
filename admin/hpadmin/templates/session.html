@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>SSH session <code>{{ sid|vis }}</code></h2>
+{% if info %}
+<table class="kv">
+  <tr><th>Source IP</th><td><a href="/events?ip={{ info.src_ip|urlencode }}"><code>{{ info.src_ip|vis }}</code></a></td></tr>
+  <tr><th>Period</th><td>{{ info.start|vis }} to {{ info.end|vis }} ({{ info.duration if info.duration is not none else 'open/unknown' }} s)</td></tr>
+  <tr><th>Client</th><td><code>{{ info.client_version|vis }}</code></td></tr>
+  <tr><th>Last credentials</th><td><code>{{ info.username|vis }}</code> / <code>{{ info.password|vis }}</code> {{ ' (login succeeded)' if info.login else '' }}</td></tr>
+</table>
+{% endif %}
+<section class="card"><h3>Transcript (emulated terminal)</h3>
+{% if transcript %}
+<div class="term">{% for t in transcript %}<div class="tl"><span class="ps">$</span> <span class="cmd">{{ t.cmd|vis(4096) }}</span>
+<span class="out">{{ t.out|vis(4096) }}</span></div>{% endfor %}</div>
+{% else %}<p class="muted">No commands executed</p>{% endif %}
+</section>
+<section class="card"><h3>All events</h3>
+<table class="grid">
+  <tr><th>#</th><th>Time</th><th>Events</th><th>Summary</th></tr>
+  {% for e in evs %}<tr><td><a href="/events/{{ e.id }}">{{ e.id }}</a></td><td class="nw">{{ e.ts|vis }}</td><td>{{ e.event|vis }}</td><td class="sum"><code>{{ e.summary|vis(300) }}</code></td></tr>{% endfor %}
+</table>
+</section>
+{% endblock %}

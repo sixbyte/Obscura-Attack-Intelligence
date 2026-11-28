@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<div class="chips">
+  <a href="/ips" class="{{ 'on' if not sort else '' }}">By total</a>
+  <a href="/ips?sort=last" class="{{ 'on' if sort == 'last' else '' }}">By last seen</a>
+  <a href="/ips?sort=ssh" class="{{ 'on' if sort == 'ssh' else '' }}">By SSH auth attempts</a>
+  <a href="/ips?sort=web" class="{{ 'on' if sort == 'web' else '' }}">By web</a>
+</div>
+<table class="grid">
+  <tr><th>IP</th><th>HTTP</th><th>HTTPS</th><th>SSH conn</th><th>Auth attempts</th><th>Login</th><th>Commands</th><th>SMB</th><th>LDAP</th><th>WinRM</th><th>Win auth</th><th>First seen</th><th>Last seen</th><th></th></tr>
+  {% for r in rows %}
+  <tr><td><code>{{ r.ip|vis }}</code></td><td>{{ r.http }}</td><td>{{ r.https }}</td><td>{{ r.ssh_conn }}</td><td>{{ r.ssh_auth }}</td>
+      <td>{{ r.ssh_login }}</td><td>{{ r.commands }}</td><td>{{ r.smb }}</td><td>{{ r.ldap }}</td><td>{{ r.winrm }}</td><td>{{ r.win_auth }}</td><td class="nw">{{ r.first_seen|vis }}</td><td class="nw">{{ r.last_seen|vis }}</td>
+      <td><a href="/attacker?ip={{ r.ip|urlencode }}&amp;ssh=1">Timeline</a> · <a href="/events?ip={{ r.ip|urlencode }}">Events</a> · <a href="/sessions?ip={{ r.ip|urlencode }}">Session</a></td></tr>
+  {% else %}<tr><td colspan="14" class="muted">No data</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, {"sort": sort}|urlencode) }}
+{% endblock %}

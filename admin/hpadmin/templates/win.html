@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toplist, pager %}
+{% block body %}
+<h2>SMB / LDAP / WinRM <small>Attacks on Windows services (times in {{ tz_label }})</small></h2>
+<div class="tiles">
+  {% for p, label in [("smb", "SMB"), ("ldap", "LDAP/LDAPS"), ("winrm", "WinRM")] %}
+  <a class="tile {{ 'sel' if proto == p else '' }}" href="/win?proto={{ p }}"><span>{{ label }} connections</span><b>{{ counts[p].conn }}</b>
+    <small>Auth attempts {{ counts[p].auth }} · IP {{ counts[p].ips }}</small></a>
+  {% endfor %}
+</div>
+
+<section class="card"><h3>Captured NTLM hashes (hashcat format: -m 5600 = NetNTLMv2, -m 5500 = NetNTLMv1)</h3>
+<table class="grid"><tr><th>Last seen</th><th>Count</th><th>Source</th><th>Type</th><th>Hash</th></tr>
+{% for h in hashes %}<tr><td class="nw">{{ h.last_seen|lt }}</td><td>{{ h.count }}</td>
+  <td><a href="/attacker?ip={{ h.last_src_ip|urlencode }}&amp;ssh=1"><code>{{ h.last_src_ip|vis }}</code></a></td><td>{{ h.context|vis(40) }}</td>
+  <td class="sum"><code>{{ h.value|vis(2048) }}</code></td></tr>
+{% else %}<tr><td colspan="5" class="muted">None yet</td></tr>{% endfor %}</table></section>
+
+<section class="card"><h3>Cleartext credentials (LDAP simple bind / WinRM Basic)</h3>
+<table class="grid"><tr><th>Last seen</th><th>Count</th><th>Source</th><th>Via</th><th>user:password</th></tr>
+{% for c in creds %}<tr><td class="nw">{{ c.last_seen|lt }}</td><td>{{ c.count }}</td>
+  <td><a href="/attacker?ip={{ c.last_src_ip|urlencode }}&amp;ssh=1"><code>{{ c.last_src_ip|vis }}</code></a></td><td>{{ c.context|vis(40) }}</td>
+  <td class="sum"><code>{{ c.value|vis(1024) }}</code></td></tr>
+{% else %}<tr><td colspan="5" class="muted">None yet</td></tr>{% endfor %}</table></section>
+
+<div class="cols">
+  {{ toplist("NTLM users (DOMAIN\\user)", top_user, "win") }}
+  {{ toplist("NTLM workstation names", top_ws, "win") }}
+  {{ toplist("SMB shares (tree connect)", top_share, "win") }}
+  {{ toplist("SMB files / named pipes", top_file, "win") }}
+  {{ toplist("LDAP search filters", top_filter, "win") }}
+  {{ toplist("LDAP base DNs", top_base, "win") }}
+  {{ toplist("WinRM commands", top_cmd, "win") }}
+  {{ toplist("SMB clients (dialects)", top_client, "win") }}
+</div>
+
+<section class="card"><h3>Events</h3>
+<form class="filters" method="get" action="/win">
+  <select name="proto"><option value="">Protocol: all</option>
+    {% for p in ["smb", "ldap", "winrm"] %}<option value="{{ p }}" {{ 'selected' if f.proto == p else '' }}>{{ p }}</option>{% endfor %}</select>
+  <select name="event"><option value="">Event: all</option>
+    {% for k in kinds %}<option value="{{ k.event }}" {{ 'selected' if f.event == k.event else '' }}>{{ k.proto }} / {{ k.event|vis }}</option>{% endfor %}</select>
+  <input name="ip" placeholder="Source IP" value="{{ f.ip }}">
+  <button>Filter</button> <a href="/win">Clear</a>
+</form>
+<table class="grid">
+  <tr><th>#</th><th>Time</th><th>proto</th><th>Event</th><th>Source</th><th>Conn</th><th>Summary</th></tr>
+  {% for r in rows %}
+  <tr><td><a href="/events/{{ r.id }}">{{ r.id }}</a></td><td class="nw">{{ r.ts|lt }}</td><td><span class="mt m-{{ r.proto }}">{{ r.proto }}</span></td>
+      <td>{{ r.event|vis }}</td><td><a href="/attacker?ip={{ r.src_ip|urlencode }}&amp;ssh=1"><code>{{ r.src_ip|vis }}</code></a></td>
+      <td><a href="/events?session={{ r.session|urlencode }}"><code>{{ (r.session or '')[:8] }}</code></a></td>
+      <td class="sum"><code>{{ r.summary|vis(300) }}</code></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No matches</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, f|urlencode) }}
+</section>
+{% endblock %}

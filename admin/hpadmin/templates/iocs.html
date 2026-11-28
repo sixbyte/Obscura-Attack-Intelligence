@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<div class="chips">
+  <a href="/iocs" class="{{ 'on' if not typ else '' }}">All</a>
+  {% for t in ioc_types %}<a href="/iocs?type={{ t }}" class="{{ 'on' if typ == t else '' }}">{{ t }} <small>{{ counts.get(t, 0) }}</small></a>{% endfor %}
+  <span class="sep">Stats:</span>
+  {% for t in stat_types %}<a href="/iocs?type={{ t }}" class="{{ 'on' if typ == t else '' }}">{{ t }} <small>{{ counts.get(t, 0) }}</small></a>{% endfor %}
+</div>
+<form class="filters" method="get" action="/iocs">
+  <input type="hidden" name="type" value="{{ typ }}">
+  <input name="q" placeholder="Search values" value="{{ qtext }}">
+  <select name="sort">
+    <option value="" {{ 'selected' if not sort else '' }}>By last seen</option>
+    <option value="count" {{ 'selected' if sort == 'count' else '' }}>By count</option>
+    <option value="first" {{ 'selected' if sort == 'first' else '' }}>By first seen</option>
+  </select>
+  <button>Search</button>
+  <a href="/export/iocs.csv?type={{ typ|urlencode }}&amp;q={{ qtext|urlencode }}">Export CSV</a>
+  <a href="/export/iocs.json?type={{ typ|urlencode }}&amp;q={{ qtext|urlencode }}">Export JSON</a>
+</form>
+<table class="grid">
+  <tr><th>Type</th><th>Value</th><th>Count</th><th>First seen</th><th>Last seen</th><th>Last source</th><th>Context</th></tr>
+  {% for r in rows %}
+  <tr><td>{{ r.type|vis }}</td><td class="sum"><code>{{ r.value|vis(500) }}</code></td><td>{{ r.count }}</td>
+      <td class="nw">{{ r.first_seen|vis }}</td><td class="nw">{{ r.last_seen|vis }}</td>
+      <td><a href="/events?ip={{ r.last_src_ip|urlencode }}"><code>{{ r.last_src_ip|vis }}</code></a></td><td>{{ r.context|vis(80) }}</td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No matches</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, {"type": typ, "q": qtext, "sort": sort}|urlencode) }}
+{% endblock %}

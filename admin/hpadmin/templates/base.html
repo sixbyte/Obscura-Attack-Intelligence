@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}Obscura Attack Intelligence{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Obscura Attack Intelligence</div>
+  <nav>
+    <a href="/" class="{{ 'on' if nav == 'dashboard' else '' }}">Dashboard</a>
+    <a href="/web" class="{{ 'on' if nav == 'web' else '' }}">Web analysis</a>
+    <a href="/attacker" class="{{ 'on' if nav == 'attacker' else '' }}">Attacker timeline</a>
+    <a href="/win" class="{{ 'on' if nav == 'win' else '' }}">SMB/LDAP/WinRM</a>
+    <a href="/events" class="{{ 'on' if nav == 'events' else '' }}">Events</a>
+    <a href="/sessions" class="{{ 'on' if nav == 'sessions' else '' }}">SSH sessions</a>
+    <a href="/iocs" class="{{ 'on' if nav == 'iocs' else '' }}">IOC</a>
+    <a href="/ips" class="{{ 'on' if nav == 'ips' else '' }}">Source IP</a>
+  </nav>
+</header>
+<main>
+{% if ingest_error %}<div class="warn">Log ingest error: {{ ingest_error|vis }}</div>{% endif %}
+{% block body %}{% endblock %}
+</main>
+<footer>All attacker-supplied data is escaped and shown as text. URLs are never linked.</footer>
+</body>
+</html>

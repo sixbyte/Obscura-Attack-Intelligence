@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import toplist %}
+{% block body %}
+<div class="tiles">
+  <div class="tile"><span>Total events</span><b>{{ totals.events }}</b></div>
+  <div class="tile"><span>HTTP/HTTPS requests</span><b>{{ totals.http }}</b><small>24h: {{ last24.http }}</small></div>
+  <div class="tile"><span>SSH connections</span><b>{{ totals.ssh_conn }}</b><small>24h: {{ last24.ssh }}</small></div>
+  <div class="tile"><span>SSH auth attempts</span><b>{{ totals.auth }}</b></div>
+  <div class="tile"><span>SSH logins</span><b>{{ totals.ssh_login }}</b></div>
+  <div class="tile"><span>Commands run</span><b>{{ totals.commands }}</b></div>
+  <div class="tile"><span>Source IP</span><b>{{ totals.ips }}</b><small>24h: {{ last24.ips }}</small></div>
+  <div class="tile"><span>SMB/LDAP/WinRM connections</span><b>{{ totals.win_conn }}</b><small>NTLM hashes: {{ totals.ntlm }}</small></div>
+  <div class="tile"><span>IOC</span><b>{{ totals.iocs }}</b><small>payload hashes: {{ totals.payloads }}</small></div>
+</div>
+
+<section class="card">
+  <h3>Last 48 hours (hourly, UTC)<span class="legend"><i class="lw"></i>Web <i class="ls"></i>SSH</span></h3>
+  <svg class="chart" viewBox="0 0 {{ chart.w }} {{ chart.h }}" role="img" aria-label="hourly events">
+    {% for t in chart.ticks %}
+      <line x1="36" x2="{{ chart.w }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid"/>
+      <text x="32" y="{{ t.y + 4 }}" class="ax" text-anchor="end">{{ t.v }}</text>
+    {% endfor %}
+    {% for b in chart.bars %}
+      <g><title>{{ b.title }}</title>
+      <rect x="{{ b.x }}" y="{{ '%.1f'|format(b.web_y) }}" width="{{ chart.bw }}" height="{{ '%.1f'|format(b.web_h) }}" class="b-web"/>
+      <rect x="{{ b.x }}" y="{{ '%.1f'|format(b.ssh_y) }}" width="{{ chart.bw }}" height="{{ '%.1f'|format(b.ssh_h) }}" class="b-ssh"/></g>
+      {% if b.show %}<text x="{{ b.x }}" y="{{ chart.h - 4 }}" class="ax">{{ b.label }}h</text>{% endif %}
+    {% endfor %}
+  </svg>
+</section>
+
+<section class="card">
+  <h3>Top source IPs</h3>
+  <table class="grid">
+    <tr><th>IP</th><th>Web</th><th>SSH conn</th><th>Auth attempts</th><th>Login</th><th>Commands</th><th>Last seen</th></tr>
+    {% for r in top_ips %}
+    <tr><td><a href="/events?ip={{ r.ip|urlencode }}"><code>{{ r.ip|vis }}</code></a></td><td>{{ r.web }}</td><td>{{ r.ssh_conn }}</td>
+        <td>{{ r.ssh_auth }}</td><td>{{ r.ssh_login }}</td><td>{{ r.commands }}</td><td>{{ r.last_seen|vis }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">No data</td></tr>{% endfor %}
+  </table>
+</section>
+
+<div class="cols">
+  {{ toplist("SSH usernames", top_user, "ssh") }}
+  {{ toplist("SSH passwords", top_pass, "ssh") }}
+  {{ toplist("Credentials (user:pass)", top_cred, "ssh") }}
+  {{ toplist("SSH commands", top_cmd, "ssh") }}
+  {{ toplist("HTTP paths", top_path, "web") }}
+  {{ toplist("User-Agent", top_ua, "web") }}
+  {{ toplist("URLs (download targets etc.)", top_url, "ioc") }}
+  {{ toplist("SSH clients", top_client, "ssh") }}
+  {{ toplist("NTLM users (DOMAIN\\user)", top_ntlm_user, "win") }}
+  {{ toplist("SMB shares", top_share, "win") }}
+  {{ toplist("WinRM commands", top_winrm, "win") }}
+</div>
+
+<section class="card">
+  <h3>Recent successful logins</h3>
+  <table class="grid">
+    <tr><th>Start</th><th>IP</th><th>User</th><th>Password</th><th>Commands</th><th></th></tr>
+    {% for s in recent_logins %}
+    <tr><td>{{ s.start|vis }}</td><td><code>{{ s.src_ip|vis }}</code></td><td><code>{{ s.username|vis(64) }}</code></td>
+        <td><code>{{ s.password|vis(64) }}</code></td><td>{{ s.commands }}</td>
+        <td><a href="/sessions/{{ s.session|urlencode }}">Details</a></td></tr>
+    {% else %}<tr><td colspan="6" class="muted">No data</td></tr>{% endfor %}
+  </table>
+</section>
+{% endblock %}

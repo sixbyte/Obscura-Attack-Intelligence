@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% macro ptable(items) -%}
+<table class="grid">
+  <tr><th>#</th><th>Name</th><th>Value (decoded)</th><th>Raw value</th><th>Length</th></tr>
+  {% for p in items %}
+  <tr><td>{{ loop.index }}</td><td><code>{{ p.name|vis(300) }}</code></td><td class="sum"><code>{{ p.value|vis(4000) }}</code></td>
+      <td class="sum">{% if p.value_raw is defined and p.value_raw != p.value %}<code>{{ p.value_raw|vis(4000) }}</code>{% else %}<span class="muted">same</span>{% endif %}</td>
+      <td>{{ p.len if p.len is defined else (p.value|length) }}</td></tr>
+  {% endfor %}
+</table>
+{%- endmacro %}
+{% block body %}
+<h2>Web request #{{ row.id }} <small>{{ wr.proto|vis }} · {{ row.ts|lt(true) }} {{ tz_label }}</small></h2>
+<div class="nav2">
+  {% if prev %}<a href="/web/{{ prev.id }}">← previous request from this IP ({{ prev.delta|dur }} earlier) <code>{{ prev.method|vis(10) }} {{ prev.path|vis(60) }}</code></a>{% else %}<span class="muted">← first request from this source</span>{% endif %}
+  <span class="muted">request {{ pos }} of {{ cnt }}</span>
+  {% if nxt %}<a href="/web/{{ nxt.id }}"><code>{{ nxt.method|vis(10) }} {{ nxt.path|vis(60) }}</code> ({{ nxt.delta|dur }} later) next request from this IP →</a>{% else %}<span class="muted">last request from this source →</span>{% endif %}
+</div>
+<table class="kv">
+  <tr><th>Source</th><td><code>{{ wr.ip|vis }}</code>:{{ ev.src_port|vis }} → :{{ ev.dst_port|vis }}
+    · <a href="/attacker?ip={{ wr.ip|urlencode }}">Timeline analysis</a> · <a href="/web?ip={{ wr.ip|urlencode }}">Requests from this source</a></td></tr>
+  <tr><th>Request line</th><td><code>{{ ev.method|vis(32) }} {{ target|vis(8000) }} {{ ev.version|vis(16) }}</code></td></tr>
+  <tr><th>Host / UA</th><td><code>{{ wr.host|vis }}</code> / <code>{{ wr.ua|vis }}</code></td></tr>
+  {% if tls %}<tr><th>TLS</th><td>SNI <code>{{ tls.sni|vis }}</code> · {{ tls.version|vis }} · {{ tls.cipher|vis }}</td></tr>{% endif %}
+  <tr><th>Attack tags (heuristic)</th><td>{% for t in tags %}<a class="tag" href="/web?tag={{ t|urlencode }}">{{ t }}</a>{% else %}<span class="muted">none</span>{% endfor %}</td></tr>
+  <tr><th>Same path</th><td><a href="/web?path={{ wr.path|urlencode }}">{{ same_path[0] }} requests / {{ same_path[1] }} IPs</a></td></tr>
+</table>
+
+<section class="card"><h3>Path</h3>
+<table class="kv">
+  <tr><th>Raw path</th><td><code>{{ path.raw|vis(8000) }}</code></td></tr>
+  <tr><th>URL-decoded</th><td><code>{{ path.decoded|vis(8000) }}</code></td></tr>
+  {% if path.double_decoded %}<tr><th>Double-decoded</th><td><code>{{ path.double_decoded|vis(8000) }}</code> <span class="tag">double-encoded</span></td></tr>{% endif %}
+  <tr><th>Segments</th><td>{% for s in path.segments %}<code class="seg">{{ s|vis(200) }}</code>{% if not loop.last %} / {% endif %}{% endfor %} <span class="muted">(depth {{ path.depth }}{% if path.ext %} · extension .{{ path.ext|vis }}{% endif %})</span></td></tr>
+</table></section>
+
+<section class="card"><h3>GET parameters (query string) <small class="muted">{{ qparams|length }} </small></h3>
+{% if qparams %}{{ ptable(qparams) }}<p class="muted">Raw query: <code>{{ query|vis(8000) }}</code></p>{% else %}<p class="muted">none</p>{% endif %}
+</section>
+
+<section class="card"><h3>POST / body parameters <small class="muted">{{ ev.body_len|vis }} bytes{% if ev.body_truncated %} (partially recorded){% endif %} · Content-Type: <code>{{ ctype|vis(200) }}</code> · format: {{ body_fmt or 'none' }}</small></h3>
+{% if body_fmt == 'multipart' %}
+<table class="grid"><tr><th>#</th><th>name</th><th>filename</th><th>Content-Type</th><th>Size</th><th>Content (first 4 KB)</th></tr>
+{% for p in bparams %}<tr><td>{{ loop.index }}</td><td><code>{{ p.name|vis(300) }}</code></td><td><code>{{ p.filename|vis(300) }}</code></td><td><code>{{ p.ctype|vis }}</code></td><td>{{ p.size }}</td><td class="sum"><code>{{ p.value|vis(4096) }}</code></td></tr>{% endfor %}</table>
+{% elif body_fmt == 'json' %}
+<table class="grid"><tr><th>#</th><th>Key</th><th>Type</th><th>Value</th></tr>
+{% for p in bparams %}<tr><td>{{ loop.index }}</td><td><code>{{ p.name|vis(300) }}</code></td><td>{{ p.type }}</td><td class="sum"><code>{{ p.value|vis(4000) }}</code></td></tr>{% endfor %}</table>
+{% elif body_fmt == 'form' %}{{ ptable(bparams) }}
+{% elif body_text is not none %}<p class="muted">Not parameter-formatted (see body below)</p>
+{% else %}<p class="muted">No body</p>{% endif %}
+</section>
+
+<section class="card"><h3>Request headers <small class="muted">{{ headers|length }} in received order</small></h3>
+<table class="grid"><tr><th>#</th><th>Name</th><th>Value</th></tr>
+{% for h in headers %}<tr><td>{{ loop.index }}</td><td class="nw"><code>{{ h[0]|vis(200) }}</code></td><td class="sum"><code>{{ h[1]|vis(8000) }}</code></td></tr>
+{% else %}<tr><td colspan="3" class="muted">none</td></tr>{% endfor %}</table>
+</section>
+
+{% if body_text is not none %}
+<section class="card"><h3>Body (as text)</h3><pre>{{ body_text|vis(65536) }}</pre></section>
+<section class="card"><h3>Body (hex dump, first 2 KB)</h3><pre>{{ body_hex }}</pre></section>
+{% endif %}
+<p><a href="/events/{{ row.id }}">View raw event (JSON)</a></p>
+{% endblock %}

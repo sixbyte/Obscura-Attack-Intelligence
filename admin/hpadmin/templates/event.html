@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Event #{{ row.id }} <small>{{ row.proto|vis }} / {{ row.event|vis }}</small></h2>
+<table class="kv">
+  <tr><th>Time</th><td>{{ row.ts|vis }}</td></tr>
+  <tr><th>Source IP</th><td><a href="/events?ip={{ row.src_ip|urlencode }}"><code>{{ row.src_ip|vis }}</code></a></td></tr>
+  {% if row.session %}<tr><th>Session / connection</th><td>
+    {% if row.proto == 'ssh' %}<a href="/sessions/{{ row.session|urlencode }}">{{ row.session|vis }}</a>{% else %}{{ row.session|vis }}{% endif %}</td></tr>{% endif %}
+  {% if row.proto in ('http','https') %}<tr><th>Analyse</th><td><a href="/web/{{ row.id }}">Web request detail (parameter analysis)</a> · <a href="/attacker?ip={{ row.src_ip|urlencode }}">Attacker timeline</a></td></tr>{% endif %}
+  <tr><th>Summary</th><td><code>{{ row.summary|vis }}</code></td></tr>
+</table>
+{% if headers %}
+<section class="card"><h3>Request headers</h3>
+<table class="kv">{% for h in headers %}<tr><th><code>{{ h[0]|vis(200) }}</code></th><td><code>{{ h[1]|vis(4000) }}</code></td></tr>{% endfor %}</table>
+</section>
+{% endif %}
+{% if body_text is not none %}
+<section class="card"><h3>Payload (as text)</h3><pre>{{ body_text|vis(65536) }}</pre></section>
+<section class="card"><h3>Payload (hex dump, first 2 KB)</h3><pre>{{ body_hex }}</pre></section>
+{% endif %}
+<section class="card"><h3>Raw data (JSON)</h3><pre>{{ pretty|vis }}</pre></section>
+{% endblock %}

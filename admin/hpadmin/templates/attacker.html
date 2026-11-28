@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% macro bars(title, items, link) -%}
+<section class="card"><h3>{{ title }}</h3>
+  {% if not items %}<p class="muted">No data</p>{% endif %}
+  <table class="top">{% for it in items %}
+    <tr><td class="val">{% if link %}<a href="/attacker?{{ dict(f, path=it.value)|urlencode }}"><code>{{ it.value|vis(110) }}</code></a>{% else %}<code>{{ it.value|vis(110) }}</code>{% endif %}</td>
+        <td class="bar"><svg width="90" height="10" aria-hidden="true"><rect width="{{ '%.1f'|format(it.pct * 0.9) }}" height="10" class="b-web"/></svg></td>
+        <td class="num">{{ it.count }}</td></tr>{% endfor %}</table>
+</section>
+{%- endmacro %}
+{% block body %}
+<h2>Attacker timeline <code>{{ ip|vis }}</code> <small>times in {{ tz_label }}</small></h2>
+<form class="filters" method="get" action="/attacker">
+  <input name="ip" value="{{ ip }}" size="18">
+  <label>From <input type="datetime-local" name="from" value="{{ f['from'] }}"></label>
+  <label>to <input type="datetime-local" name="to" value="{{ f.to }}"></label>
+  <input name="path" placeholder="Filter by path" value="{{ f.path }}">
+  <label>Phase split (idle) <input type="number" name="gap" min="1" max="10080" value="{{ f.gap }}" style="width:5em"> min</label>
+  <label><input type="checkbox" name="ssh" value="1" {{ 'checked' if f.ssh else '' }}> Overlay SSH / SMB / LDAP / WinRM</label>
+  <button>Update</button>
+  <a href="/web?ip={{ ip|urlencode }}">Request list</a> · <a href="/events?ip={{ ip|urlencode }}">All events</a> · <a href="/sessions?ip={{ ip|urlencode }}">SSH sessions</a>
+</form>
+{% if truncated %}<div class="warn">Too many events: only the first {{ items|length }} events are shown. Narrow the time range.</div>{% endif %}
+
+<div class="tiles">
+  <div class="tile"><span>Events</span><b>{{ summary.count }}</b><small>Web {{ summary.web }}{% if f.ssh %} / other protocols {{ summary.ssh }}{% endif %}</small></div>
+  <div class="tile"><span>First</span><b class="sm">{{ summary.first|lt if summary.first else '—' }}</b></div>
+  <div class="tile"><span>Last</span><b class="sm">{{ summary.last|lt if summary.last else '—' }}</b></div>
+  <div class="tile"><span>Active span</span><b>{{ summary.span|dur }}</b><small>mean {{ '%.1f'|format(summary.avg_rate) if summary.avg_rate else '—' }} /min</small></div>
+  <div class="tile"><span>Phases</span><b>{{ summary.phases }}</b><small>split by {{ f.gap }}+ min idle gaps</small></div>
+  <div class="tile"><span>Distinct paths / UAs</span><b>{{ summary.n_paths }} / {{ summary.n_ua }}</b></div>
+  <div class="tile"><span>Median interval</span><b>{{ istats.median|dur if istats.n else '—' }}</b><small>min {{ istats.min|dur if istats.n else '—' }} · max {{ istats.max|dur if istats.n else '—' }}</small></div>
+  <div class="tile"><span>Mean interval / spread</span><b>{{ istats.mean|dur if istats.n else '—' }}</b><small>stdev {{ istats.stdev|dur if istats.n else '—' }} · 90% {{ istats.p90|dur if istats.n else '—' }}</small></div>
+</div>
+
+{% if svg %}
+<section class="card"><h3>Timeline (hover a dot for details, click to open the request)</h3>
+<svg class="tl" viewBox="0 0 {{ svg.w }} {{ svg.h }}" role="img" aria-label="timeline">
+  {% for ln in svg.lanes %}<line x1="{{ svg.left }}" x2="{{ svg.right }}" y1="{{ ln.y }}" y2="{{ ln.y }}" class="grid"/>
+  <text x="{{ svg.left - 8 }}" y="{{ ln.y + 4 }}" class="ax" text-anchor="end">{{ ln.name }}</text>{% endfor %}
+  {% for t in svg.ticks %}<line x1="{{ t.x }}" x2="{{ t.x }}" y1="4" y2="{{ svg.axis_y }}" class="grid"/>
+  <text x="{{ t.x }}" y="{{ svg.axis_y + 14 }}" class="ax" text-anchor="middle">{{ (t.label|lt)[5:16] }}</text>{% endfor %}
+  {% for d in svg.dots %}<a href="{{ '/web/' ~ d.id if d.cls not in ['m-ssh','m-smb','m-ldap','m-winrm'] else '/events/' ~ d.id }}"><circle cx="{{ d.x }}" cy="{{ d.y }}" r="4" class="{{ d.cls }}"><title>{{ d.title|vis }}</title></circle></a>{% endfor %}
+</svg>
+</section>
+{% endif %}
+
+<div class="cols">
+<section class="card"><h3>Request interval distribution</h3>
+  {% if istats.n %}<table class="top">{% for b in istats.hist %}<tr><td class="val">{{ b.label }}</td>
+    <td class="bar"><svg width="160" height="10" aria-hidden="true"><rect width="{{ '%.1f'|format(b.pct * 1.6) }}" height="10" class="b-ioc"/></svg></td><td class="num">{{ b.count }}</td></tr>{% endfor %}</table>
+  <p class="muted">Regular intervals (low spread) suggest an automated tool</p>{% else %}<p class="muted">Shown with 2 or more events</p>{% endif %}
+</section>
+<section class="card"><h3>Hour of day ({{ tz_label }})</h3>
+  <svg class="chart" viewBox="0 0 500 120" role="img" aria-label="hour of day">
+  {% for h in hours %}<g><title>{{ h.h }}:00 — {{ h.count }}</title><rect x="{{ 10 + h.h * 20 }}" y="{{ '%.1f'|format(95 - h.pct * 0.85) }}" width="16" height="{{ '%.1f'|format(h.pct * 0.85) }}" class="b-web"/></g>
+  {% if h.h % 3 == 0 %}<text x="{{ 10 + h.h * 20 }}" y="112" class="ax">{{ h.h }}h</text>{% endif %}{% endfor %}
+  </svg>
+</section>
+{{ bars("Paths (click to filter)", top_path, true) }}
+{{ bars("Methods / events", top_method, false) }}
+{{ bars("User-Agent", top_ua, false) }}
+{{ bars("Host header", top_host, false) }}
+</div>
+{% if tags %}<div class="chips"><span class="sep">Attack tags (heuristic):</span>{% for t, c in tags %}<span class="tag">{{ t }} {{ c }}</span>{% endfor %}</div>{% endif %}
+
+<section class="card"><h3>Phases (split by {{ f.gap }}+ min of silence)</h3>
+<table class="grid">
+  <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Count</th><th>Rate</th><th>Paths</th><th>Top paths</th><th>Tags</th></tr>
+  {% for p in phases %}
+  <tr><td><a href="#ph{{ p.no }}">{{ p.no }}</a></td><td class="nw">{{ p.start|lt }}</td><td class="nw">{{ p.end|lt }}</td><td>{{ p.duration|dur }}</td>
+      <td>{{ p.count }}</td><td>{{ '%.1f'|format(p.rate) ~ ' req/min' if p.rate else '—' }}</td><td>{{ p.distinct_paths }}</td>
+      <td class="sum">{% for path, c in p.paths %}<code>{{ path|vis(60) }}</code> <small class="muted">×{{ c }}</small>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{% for t, c in p.tags %}<span class="tag">{{ t }} {{ c }}</span>{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="9" class="muted">No data</td></tr>{% endfor %}
+</table></section>
+
+<section class="card"><h3>Attack flow (all requests in time order)</h3>
+<table class="grid">
+  <tr><th>#</th><th>Time</th><th>Since prev</th><th>Elapsed in phase</th><th></th><th>Method</th><th>Path / content</th><th>Query</th><th>Body</th><th>Tags</th></tr>
+  {% for it in items %}
+  {% if loop.first or it.phase != loop.previtem.phase %}<tr class="phase" id="ph{{ it.phase }}"><td colspan="10">Phase {{ it.phase }}{% if not loop.first %} ({{ it.delta|dur }}  idle gap){% endif %}</td></tr>{% endif %}
+  <tr><td>{{ loop.index }}</td><td class="nw">{% if it.kind == 'web' %}<a href="/web/{{ it.id }}">{{ it.dt|lt(true) }}</a>{% else %}<a href="/events/{{ it.id }}">{{ it.dt|lt(true) }}</a>{% endif %}</td>
+      <td class="nw {{ 'fast' if it.delta is not none and it.delta < 1 else '' }}">{{ it.delta|dur }}</td><td class="nw">+{{ it.elapsed|dur }}</td>
+      <td>{{ it.proto|vis }}</td><td><span class="mt {{ it.lane_cls }}">{{ it.method|vis(20) }}</span></td>
+      <td class="sum"><code>{{ it.path|vis(200) }}</code></td><td class="sum"><code>{{ (it.query or '')|vis(120) }}</code></td>
+      <td>{{ it.body_len if it.body_len else '' }}</td>
+      <td>{% for t in it.tags %}<span class="tag">{{ t }}</span>{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="10" class="muted">No requests match</td></tr>{% endfor %}
+</table></section>
+{% endblock %}

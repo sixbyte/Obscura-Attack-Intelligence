@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block body %}
+<form class="filters" method="get" action="/events">
+  <select name="proto">
+    <option value="">Protocol: all</option>
+    {% for p in ["http", "https", "ssh", "smb", "ldap", "winrm", "sensor"] %}<option value="{{ p }}" {{ 'selected' if f.proto == p else '' }}>{{ p }}</option>{% endfor %}
+  </select>
+  <select name="event">
+    <option value="">Event: all</option>
+    {% for k in kinds %}<option value="{{ k.event }}" {{ 'selected' if f.event == k.event else '' }}>{{ k.proto }} / {{ k.event|vis }}</option>{% endfor %}
+  </select>
+  <input name="ip" placeholder="Source IP" value="{{ f.ip }}">
+  <input name="q" placeholder="Search summary" value="{{ f.q }}">
+  <input type="hidden" name="session" value="{{ f.session }}">
+  <button>Filter</button> <a href="/events">Clear</a>
+</form>
+<table class="grid">
+  <tr><th>#</th><th>Time (UTC)</th><th>proto</th><th>Events</th><th>Source</th><th>Summary</th></tr>
+  {% for r in rows %}
+  <tr><td><a href="{{ '/web/' ~ r.id if r.proto in ('http','https') and r.event in ('request','raw') else '/events/' ~ r.id }}">{{ r.id }}</a></td><td class="nw">{{ r.ts|vis }}</td><td>{{ r.proto|vis }}</td>
+      <td>{{ r.event|vis }}</td><td><a href="/attacker?ip={{ r.src_ip|urlencode }}&amp;ssh=1"><code>{{ r.src_ip|vis }}</code></a></td>
+      <td class="sum"><code>{{ r.summary|vis(240) }}</code></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No matches</td></tr>{% endfor %}
+</table>
+{{ pager(page, more, f|urlencode) }}
+{% endblock %}
