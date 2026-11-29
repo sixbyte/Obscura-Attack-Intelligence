@@ -9,6 +9,7 @@
 </div>
 <form class="filters" method="get" action="/ips">
   <input type="hidden" name="sort" value="{{ sort }}">
+  <input name="cc" value="{{ cc }}" size="3" maxlength="2" placeholder="CC" title="Country code (ISO 3166-1 alpha-2)">
   {{ catfilter(cat, xcat) }}
   <button>Filter</button> <a href="/ips">Clear</a>
 </form>

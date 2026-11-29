@@ -35,7 +35,7 @@ import jinja2
 from aiohttp import web
 
 from .ingest import Ingestor, Store, _b64, _valid_ip
-from . import ipcat, settings
+from . import dashgeo, ipcat, settings
 from .ipviews import IPViews, panel as ip_panel
 from . import webanalysis as wa
 from .mcp import MCPServer
@@ -419,7 +419,7 @@ class Views:
             top_path=top("http_path"), top_ua=top("user_agent"), top_cmd=top("ssh_command"),
             top_url=top("url"), top_client=top("ssh_client"), recent_logins=recent_logins,
             top_ntlm_user=top("ntlm_user"), top_share=top("smb_share"), top_winrm=top("winrm_command"),
-            retention=settings.get(self.db, "retention_days"),
+            retention=settings.get(self.db, "retention_days"), **dashgeo.panels(self.db, since, until),
         )
 
     def _chart(self, rng: dict, since: str, until: str) -> dict:
@@ -604,13 +604,20 @@ class Views:
             request.query.get("sort", ""), "(s.http+s.https+s.ssh_conn+s.ssh_auth+s.commands+s.smb+s.ldap+s.winrm) DESC")
         cat, xcat = request.query.get("cat", "")[:40], _xcat(request)
         cw, ca = ipcat.category_filter("s.ip", cat, xcat)
+        cc = request.query.get("cc", "").upper()[:2]
+        if re.fullmatch(r"[A-Z]{2}", cc):
+            cw.append("UPPER(COALESCE(NULLIF(e.country, ''), NULLIF(e.as_cc, ''), '')) = ?"); ca.append(cc)
+        elif cc:
+            cc = ""
         w = ("WHERE " + " AND ".join(cw)) if cw else ""
         rows = self.q(f"""SELECT s.*, e.net_cidr, e.country, e.asn, e.as_name, e.org FROM ip_stats s
                           LEFT JOIN ip_enrich e ON e.ip = s.ip {w} ORDER BY {sort} LIMIT ? OFFSET ?""",
                       (*ca, PAGE + 1, (page - 1) * PAGE))
-        params = [(k, v) for k, v in (("sort", request.query.get("sort", "")), ("cat", cat)) if v] + [("xcat", c) for c in xcat]
+        params = [(k, v) for k, v in (("sort", request.query.get("sort", "")), ("cat", cat), ("cc", cc)) if v] + \
+            [("xcat", c) for c in xcat]
         return self.render("ips.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, sort=request.query.get("sort", ""),
-                           cats=ipcat.cats_for(self.db, [r["ip"] for r in rows[:PAGE]]), cat=cat, xcat=xcat, params=params)
+                           cats=ipcat.cats_for(self.db, [r["ip"] for r in rows[:PAGE]]), cat=cat, xcat=xcat, params=params,
+                           cc=cc)
 
     # ----------------------------------------------------------- web analysis
     def _web_filters(self, request: web.Request) -> tuple[dict, list[str], list]:

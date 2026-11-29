@@ -26,6 +26,62 @@
   <a class="tile" href="/detections"><span>Detections</span><b>{{ totals.detections }}</b><small>payload hashes: {{ totals.payloads }}</small></a>
 </div>
 
+<div class="cols dashsrc">
+<section class="card">
+  <h3>Where attacks come from <small class="muted">{{ geo.n }} countries · source IPs in this period</small></h3>
+  {% if geo.has_map %}
+  <svg class="worldmap" viewBox="0 0 {{ geo.w }} {{ geo.h }}" role="img" aria-label="source IPs by country">
+    {% for s in geo.shapes %}<path d="{{ s.d }}" class="lv{{ s.level }}"><title>{{ s.title }}</title></path>{% endfor %}
+  </svg>
+  <p class="maplegend small">IPs per country:
+    {% for l in geo.legend %}<svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" class="lv{{ l.level }}"/></svg> {{ l.from }}+ {% endfor %}
+    <svg width="14" height="10" aria-hidden="true"><rect width="14" height="10" class="lv0"/></svg> none</p>
+  {% else %}<p class="muted">Map data (admin/hpadmin/worldmap.json) is not installed; see scripts/build_worldmap.py.</p>{% endif %}
+</section>
+<section class="card">
+  <h3>Top countries</h3>
+  <table class="top">
+    {% for c in geo.top %}<tr><td class="val"><a href="/ips?cc={{ c.cc }}">{{ c.name }}</a>{% if c.name != c.cc %} <small class="muted">{{ c.cc }}</small>{% endif %}</td>
+      <td class="num">{{ c.ips }} IPs</td><td class="num">{{ c.events }} ev.</td></tr>
+    {% else %}<tr><td class="muted">No looked-up IPs in this period</td></tr>{% endfor %}
+    {% if geo.unknown.ips %}<tr><td class="val muted">Unknown / pending lookup</td><td class="num">{{ geo.unknown.ips }} IPs</td><td class="num">{{ geo.unknown.events }} ev.</td></tr>{% endif %}
+  </table>
+  {% if geo.unknown.pending %}<p class="muted small">{{ geo.unknown.pending }} IPs are not looked up yet (enricher queue).</p>{% endif %}
+</section>
+</div>
+
+<section class="card">
+  <h3>Source breakdown <small class="muted">{{ src.total_ips }} IPs · {{ src.total_events }} events{% if src.pending %} · {{ src.pending }} IPs not looked up yet{% endif %}</small></h3>
+  {% for key, lab in (("ips", "IPs"), ("events", "Events")) %}
+  <div class="stackrow"><span class="small muted">{{ lab }}</span>
+  <svg class="stack" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="share of {{ lab }} by category">
+    <rect width="100" height="10" class="lv0"/>
+    {% for r in src.rows if r[key] %}<rect x="{{ '%.3f'|format(r['x_' ~ key]) }}" width="{{ '%.3f'|format(r['pct_' ~ key]) }}" height="10" class="cf-{{ r.cat }}"><title>{{ r.label }}: {{ r[key] }} {{ lab }} ({{ '%.1f'|format(r['pct_' ~ key]) }}%)</title></rect>{% endfor %}
+  </svg></div>
+  {% endfor %}
+  <div class="cols">
+  <table class="grid">
+    <tr><th>Category</th><th>IPs</th><th>%</th><th>Events</th><th>%</th><th></th></tr>
+    {% for r in src.rows %}<tr><td><span class="cat cat-{{ r.cat }}">{{ r.label }}</span></td><td>{{ r.ips }}</td><td>{{ '%.1f'|format(r.pct_ips) }}</td>
+      <td>{{ r.events }}</td><td>{{ '%.1f'|format(r.pct_events) }}</td>
+      <td><a href="/events?cat={{ r.cat }}">events</a> · <a href="/ips?cat={{ r.cat }}">IPs</a></td></tr>{% endfor %}
+  </table>
+  <div>
+  <table class="grid">
+    <tr><th>Hosting / AS (by IPs)</th><th>IPs</th><th>Events</th></tr>
+    {% for a in src.asn_by_ips %}<tr><td><a href="/asns?asn={{ a.asn }}">AS{{ a.asn }}</a> {{ a.name|vis(48) }} <span class="cat cat-{{ a.cat }}">{{ categories[a.cat].label if a.cat in categories else a.cat }}</span></td><td>{{ a.ips }}</td><td>{{ a.events }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">No looked-up IPs in this period</td></tr>{% endfor %}
+  </table>
+  <table class="grid">
+    <tr><th>Hosting / AS (by events)</th><th>IPs</th><th>Events</th></tr>
+    {% for a in src.asn_by_events %}<tr><td><a href="/asns?asn={{ a.asn }}">AS{{ a.asn }}</a> {{ a.name|vis(48) }} <span class="cat cat-{{ a.cat }}">{{ categories[a.cat].label if a.cat in categories else a.cat }}</span></td><td>{{ a.ips }}</td><td>{{ a.events }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">—</td></tr>{% endfor %}
+  </table>
+  <p class="muted small"><a href="/asns">All ASNs</a> · <a href="/ips?cat=cloud">cloud / hosting IPs</a></p>
+  </div>
+  </div>
+</section>
+
 <section class="card">
   <h3>Activity — {{ rng.label }}, {{ chart.step }} ({{ tz_label }})
     <span class="legend">{% for p in chart.series %}<i class="lg-{{ p }}"></i>{{ {'web': 'Web', 'ssh': 'SSH', 'smb': 'SMB', 'ldap': 'LDAP', 'winrm': 'WinRM'}[p] }} {% endfor %}</span></h3>

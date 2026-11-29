@@ -58,7 +58,7 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 - SOAP は XML パーサーを使わず、長さ制限付きの正規表現で項目を取り出します（XXE やエンティティ展開の影響を受けません）。
 
 ### 管理画面（http://127.0.0.1:8088/）
-- **Dashboard**: 表示期間を選べます（24 時間、48 時間、1 週間、2 週間＝既定、1・3・6 か月、カスタム）。総数、Web / SSH / SMB / LDAP / WinRM の積み上げ時系列グラフ（期間に応じて 1 時間・6 時間・1 日単位）、上位の送信元 IP・ユーザー名・パスワード・認証情報ペア・SSH コマンド・HTTP パス・User-Agent・URL・SSH クライアント・NTLM ユーザー・SMB 共有・WinRM コマンド、最近のログイン成功。
+- **Dashboard**: 送信元 IP の国別世界地図と、攻撃元の内訳（カテゴリ別の IP / イベントの割合と、上位のホスティング事業者 / AS）を表示します（[送信元 IP の調査](#送信元-ip-の調査と分類)の結果を使用）。表示期間を選べます（24 時間、48 時間、1 週間、2 週間＝既定、1・3・6 か月、カスタム）。総数、Web / SSH / SMB / LDAP / WinRM の積み上げ時系列グラフ（期間に応じて 1 時間・6 時間・1 日単位）、上位の送信元 IP・ユーザー名・パスワード・認証情報ペア・SSH コマンド・HTTP パス・User-Agent・URL・SSH クライアント・NTLM ユーザー・SMB 共有・WinRM コマンド、最近のログイン成功。
 - **Web analysis**: IP・メソッド・パス・Host・UA・Content-Type・攻撃タグ・期間・ヘッダー/本文の全文検索で絞り込めるリクエスト一覧と、上位のパス/IP/UA。詳細画面では、パスの生値/デコード後/二重デコード後、GET パラメータ（生値とデコード値）、POST 本文のパラメータ（form / JSON / multipart のファイル名まで）、受信順の全ヘッダー、本文の 16 進ダンプ、同じ IP の前後のリクエストへのリンクを表示します。
 - **Attacker timeline**: IP を選ぶと、時系列の散布図、リクエスト間隔の分布と統計、時間帯の分布、無通信時間で区切った「フェーズ」、全リクエストの時系列（前回からの間隔・フェーズ内の経過時間付き）を表示します。SSH / SMB / LDAP / WinRM の動きも重ねて表示できます。
 - **SMB/LDAP/WinRM**: 捕獲した NTLM ハッシュ（hashcat 形式）、平文の認証情報、NTLM ユーザーとワークステーション、SMB 共有とファイル、LDAP フィルタとベース DN、WinRM コマンド、イベント一覧。
@@ -253,6 +253,9 @@ admin/hpadmin/ipcat.py        調査キュー / 結果の取り込み、IP の�
 admin/hpadmin/ipcategories.yml  送信元 IP のカテゴリ定義（検索エンジン・スキャナー・クラウドなど）
 admin/hpadmin/ipviews.py      Networks / ASNs 画面、カテゴリの手動設定、再取得
 admin/hpadmin/datadelete.py   IP / セッション単位のデータ削除、VACUUM
+admin/hpadmin/dashgeo.py      Dashboard の世界地図と攻撃元の内訳
+admin/hpadmin/worldmap.json   地図の国境データ（Natural Earth 1:110m、パブリックドメイン）
+scripts/build_worldmap.py     Natural Earth の GeoJSON から worldmap.json を作り直す
 rules/                        公式検知ルール（1 ルール 1 YAML ファイル）
 docs/rule-guide.md            ルールの書き方
 .github/                      CI ワークフロー、PR・Issue テンプレート

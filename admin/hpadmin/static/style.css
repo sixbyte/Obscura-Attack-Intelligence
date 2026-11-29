@@ -107,3 +107,13 @@ nav .dd:last-of-type .menu{left:auto;right:0}
 @media (max-width:960px){.brand{display:none}}
 @media (max-width:720px){header.top{gap:8px;padding:8px 10px}nav{gap:0}nav a,.dd summary{padding:6px 7px}}
 @media (max-width:620px){nav{flex-wrap:wrap}}
+.worldmap{width:100%;height:auto;display:block}
+.worldmap path{stroke:#0f1218;stroke-width:.4}
+.lv0{fill:#252b37}.lv1{fill:#5a3a22}.lv2{fill:#8a5524}.lv3{fill:#b87326}.lv4{fill:#d99227}.lv5{fill:#f5b942}
+.worldmap path:hover{stroke:var(--fg);stroke-width:1}
+.maplegend svg{vertical-align:-1px;margin-left:6px}
+.dashsrc{grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr)}
+svg.stack{width:100%;height:16px;display:block}
+.stackrow{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:8px;margin:4px 0}
+.cf-search_engine{fill:#3fb87a}.cf-spoofed_crawler{fill:#c75050}.cf-scanner{fill:#4c9be8}.cf-research{fill:#8f7be8}
+.cf-tor{fill:#c76bd6}.cf-cloud{fill:#6b7385}.cf-unknown{fill:#3a4150}

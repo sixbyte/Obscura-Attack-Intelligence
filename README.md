@@ -58,7 +58,7 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - SOAP is never parsed with an XML parser; fields are extracted with length-bounded regular expressions (immune to XXE / entity expansion).
 
 ### Admin UI (http://127.0.0.1:8088/)
-- **Dashboard**: pick a period (24 h, 48 h, 1 week, 2 weeks — the default, 1/3/6 months or a custom range); totals, a stacked timeline of Web / SSH / SMB / LDAP / WinRM activity (hourly, 6-hourly or daily depending on the period), top source IPs, usernames, passwords, credential pairs, SSH commands, HTTP paths, User-Agents, URLs, SSH clients, NTLM users, SMB shares, WinRM commands, recent successful logins.
+- **Dashboard**: a world map of source IPs by country and a source breakdown (share of IPs / events per category — search engine, scanner, cloud, … — and the top hosting providers / ASNs), both from the [source IP lookups](#source-ip-lookups-and-categories); pick a period (24 h, 48 h, 1 week, 2 weeks — the default, 1/3/6 months or a custom range); totals, a stacked timeline of Web / SSH / SMB / LDAP / WinRM activity (hourly, 6-hourly or daily depending on the period), top source IPs, usernames, passwords, credential pairs, SSH commands, HTTP paths, User-Agents, URLs, SSH clients, NTLM users, SMB shares, WinRM commands, recent successful logins.
 - **Web analysis**: request list filterable by IP, method, path, Host, UA, Content-Type, attack tag, time range and full-text search over headers/body, with top paths / IPs / UAs. The detail page shows the raw / decoded / double-decoded path, GET parameters (raw and decoded), POST body parameters (form / JSON / multipart down to file names), all headers in received order, a hex dump of the body, and links to the previous/next request from the same IP.
 - **Attacker timeline**: pick an IP to see a scatter timeline, request-interval distribution and statistics, hour-of-day distribution, "phases" split by idle time, and every request in time order (with time since the previous request and elapsed time within the phase). SSH / SMB / LDAP / WinRM activity can be overlaid.
 - **SMB/LDAP/WinRM**: captured NTLM hashes (hashcat format), cleartext credentials, NTLM users and workstations, SMB shares and files, LDAP filters and base DNs, WinRM commands, and an event list.
@@ -257,6 +257,9 @@ admin/hpadmin/ipcat.py        lookup queue / results, IP categorisation
 admin/hpadmin/ipcategories.yml  source IP categories (search engines, scanners, clouds, ...)
 admin/hpadmin/ipviews.py      Networks / ASNs pages, category override, re-lookup
 admin/hpadmin/datadelete.py   delete the stored data of one IP or session, VACUUM
+admin/hpadmin/dashgeo.py      Dashboard world map and source breakdown
+admin/hpadmin/worldmap.json   country shapes for the map (Natural Earth 1:110m, public domain)
+scripts/build_worldmap.py     regenerates worldmap.json from Natural Earth GeoJSON
 rules/                        official detection rules (one YAML file per rule)
 docs/rule-guide.md            how to write rules
 .github/                      CI workflow, PR and issue templates
