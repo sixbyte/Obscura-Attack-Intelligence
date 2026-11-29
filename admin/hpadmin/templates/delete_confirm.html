@@ -11,6 +11,7 @@
   {% if kind == 'ip' %}
   <tr><th>Per-IP statistics</th><td>{{ counts.ip_stats }}</td></tr>
   <tr><th>IOCs seen only from this IP</th><td>{{ counts.iocs }}</td></tr>
+  <tr><th>Whois / reverse DNS data and automatic category</th><td>{{ counts.ip_enrich }}{% if counts.override %} <span class="muted">(the manual category of this IP is kept)</span>{% endif %}</td></tr>
   <tr><th>IOCs last seen from this IP, seen more than once</th><td>{{ counts.iocs_shared }} <span class="muted">(kept unless the box below is ticked: they may also have come from other IPs)</span></td></tr>
   {% else %}
   <tr><th>Per-IP statistics</th><td><span class="muted">counters are reduced; the row and the source_ip IOC are removed if the IP has no other events</span></td></tr>

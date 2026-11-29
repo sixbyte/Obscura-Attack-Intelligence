@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_macros.html" import catbadge %}
 {% block body %}
 <h2>SSH session <code>{{ sid|vis }}</code></h2>
 {% if info %}
 <table class="kv">
-  <tr><th>Source IP</th><td><a href="/events?ip={{ info.src_ip|urlencode }}"><code>{{ info.src_ip|vis }}</code></a></td></tr>
+  <tr><th>Source IP</th><td><a href="/events?ip={{ info.src_ip|urlencode }}"><code>{{ info.src_ip|vis }}</code></a> {{ catbadge(cat) }}</td></tr>
   <tr><th>Period</th><td>{{ info.start|vis }} to {{ info.end|vis }} ({{ info.duration if info.duration is not none else 'open/unknown' }} s)</td></tr>
   <tr><th>Client</th><td><code>{{ info.client_version|vis }}</code></td></tr>
   <tr><th>Last credentials</th><td><code>{{ info.username|vis }}</code> / <code>{{ info.password|vis }}</code> {{ ' (login succeeded)' if info.login else '' }}</td></tr>

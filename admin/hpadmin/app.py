@@ -5,8 +5,8 @@ Security model
 * Published by docker on 127.0.0.1 only (see docker-compose.yml).  In addition
   the Host header must be a loopback name (blocks DNS-rebinding attacks).
 * HTTP Basic authentication (constant time compare, failure throttling).
-* Only GET/HEAD, except rule management (POST /rules/...) and settings / data
-  deletion (POST /settings...) which require a loopback Origin/Referer plus a
+* Only GET/HEAD, except rule management (POST /rules/...), settings / data
+  deletion (POST /settings...) and IP category / re-lookup (POST /ip/...) which require a loopback Origin/Referer plus a
   CSRF token, and the MCP endpoint (POST /mcp)
   which uses a separate bearer token.
 * All attacker supplied data is rendered through Jinja2 autoescaping plus a
@@ -35,7 +35,8 @@ import jinja2
 from aiohttp import web
 
 from .ingest import Ingestor, Store, _b64, _valid_ip
-from . import settings
+from . import ipcat, settings
+from .ipviews import IPViews, panel as ip_panel
 from . import webanalysis as wa
 from .mcp import MCPServer
 from .ruleviews import RuleViews
@@ -158,6 +159,11 @@ def parse_local_end(v: str) -> str:
     return parse_local(v)
 
 
+def _xcat(request: web.Request) -> list[str]:
+    """?xcat=scanner&xcat=search_engine -> categories to hide (unknown names are ignored)."""
+    return [c for c in request.query.getall("xcat", [])[:10] if c in ipcat.classifier().categories]
+
+
 def _lane(method: str) -> str:
     if method in ("GET", "POST", "HEAD"):
         return method
@@ -272,7 +278,7 @@ def make_middlewares(user: str, pw: str, mcp_token: str | None):
             path = request.path
             is_mcp = path == "/mcp"
             if request.method not in ("GET", "HEAD") and not (
-                    request.method == "POST" and (is_mcp or path.startswith(("/rules/", "/settings")))):
+                    request.method == "POST" and (is_mcp or path.startswith(("/rules/", "/settings", "/ip/")))):
                 raise web.HTTPMethodNotAllowed(request.method, ["GET", "HEAD"])
             if _host_only(request.host).lower() not in LOOPBACK_HOSTS:
                 raise web.HTTPMisdirectedRequest(text="host not allowed")
@@ -488,11 +494,16 @@ class Views:
             where.append("session=?"); args.append(f["session"])
         if f["q"]:
             where.append("summary LIKE ? ESCAPE '\\'"); args.append(_like(f["q"]))
+        f["cat"], xcat = request.query.get("cat", "")[:40], _xcat(request)
+        cw, ca = ipcat.category_filter("src_ip", f["cat"], xcat)
+        where += cw; args += ca
         w = ("WHERE " + " AND ".join(where)) if where else ""
         rows = self.q(f"SELECT id, ts, proto, event, src_ip, session, summary FROM events {w} ORDER BY id DESC LIMIT ? OFFSET ?",
                       (*args, PAGE + 1, (page - 1) * PAGE))
         kinds = self.q("SELECT DISTINCT proto, event FROM events ORDER BY proto, event LIMIT 200")
-        return self.render("events.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, f=f, kinds=kinds)
+        params = [(k, v) for k, v in f.items() if v] + [("xcat", c) for c in xcat]
+        return self.render("events.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, f=f, kinds=kinds,
+                           cats=ipcat.cats_for(self.db, [r["src_ip"] for r in rows[:PAGE]]), xcat=xcat, params=params)
 
     async def event(self, request: web.Request) -> web.Response:
         eid = _int(request.match_info["id"], -1)
@@ -544,8 +555,9 @@ class Views:
                 continue
             if e["event"] == "command":
                 transcript.append({"ts": e["ts"], "cmd": d.get("command", ""), "out": d.get("output", ""), "id": e["id"]})
+        cat = ipcat.cats_for(self.db, [info[0]["src_ip"]]).get(info[0]["src_ip"]) if info else None
         return self.render("session.html", sid=sid, info=info[0] if info else None, evs=evs, transcript=transcript,
-                           nav="sessions")
+                           cat=cat, nav="sessions")
 
     # ---------------------------------------------------------------- iocs
     def _ioc_query(self, request: web.Request, limit: int, offset: int):
@@ -588,10 +600,17 @@ class Views:
     # ------------------------------------------------------------------ ips
     async def ips(self, request: web.Request) -> web.Response:
         page = _int(request.query.get("page"), 1, 1, 100000)
-        sort = {"last": "last_seen DESC", "ssh": "ssh_auth DESC", "web": "(http+https) DESC"}.get(
-            request.query.get("sort", ""), "(http+https+ssh_conn+ssh_auth+commands) DESC")
-        rows = self.q(f"SELECT * FROM ip_stats ORDER BY {sort} LIMIT ? OFFSET ?", (PAGE + 1, (page - 1) * PAGE))
-        return self.render("ips.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, sort=request.query.get("sort", ""))
+        sort = {"last": "s.last_seen DESC", "ssh": "s.ssh_auth DESC", "web": "(s.http+s.https) DESC"}.get(
+            request.query.get("sort", ""), "(s.http+s.https+s.ssh_conn+s.ssh_auth+s.commands+s.smb+s.ldap+s.winrm) DESC")
+        cat, xcat = request.query.get("cat", "")[:40], _xcat(request)
+        cw, ca = ipcat.category_filter("s.ip", cat, xcat)
+        w = ("WHERE " + " AND ".join(cw)) if cw else ""
+        rows = self.q(f"""SELECT s.*, e.net_cidr, e.country, e.asn, e.as_name, e.org FROM ip_stats s
+                          LEFT JOIN ip_enrich e ON e.ip = s.ip {w} ORDER BY {sort} LIMIT ? OFFSET ?""",
+                      (*ca, PAGE + 1, (page - 1) * PAGE))
+        params = [(k, v) for k, v in (("sort", request.query.get("sort", "")), ("cat", cat)) if v] + [("xcat", c) for c in xcat]
+        return self.render("ips.html", rows=rows[:PAGE], more=len(rows) > PAGE, page=page, sort=request.query.get("sort", ""),
+                           cats=ipcat.cats_for(self.db, [r["ip"] for r in rows[:PAGE]]), cat=cat, xcat=xcat, params=params)
 
     # ----------------------------------------------------------- web analysis
     def _web_filters(self, request: web.Request) -> tuple[dict, list[str], list]:
@@ -784,6 +803,7 @@ class Views:
             hours=[{"h": h, "count": c, "pct": 100 * c / hmax} for h, c in enumerate(hours)], summary=summary,
             top_path=top_path, top_ua=top_ua, top_host=top_host, top_method=top_method,
             tags=sorted(tag_c.items(), key=lambda kv: -kv[1]), stats=stats[0] if stats else None, nav="attacker",
+            ipinfo=ip_panel(self.db, ip), categories=ipcat.classifier().categories,
         )
 
     async def win(self, request: web.Request) -> web.Response:
@@ -858,6 +878,10 @@ def build_app() -> web.Application:
     rv = RuleViews(v, store, lock, mcp_info)
     rv.admin_user = user
     app.add_routes(rv.routes())
+    iv = IPViews(v, rv.rw, lock)
+    iv.admin_user = user
+    app.add_routes(iv.routes())
+    v.env.globals["categories"] = ipcat.classifier().categories
     if mcp_token:
         server = MCPServer(store, lock)
 

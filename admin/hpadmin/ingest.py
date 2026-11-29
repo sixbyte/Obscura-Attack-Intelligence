@@ -15,9 +15,11 @@ import threading
 import time
 from urllib.parse import unquote_plus, urlsplit
 
-from . import datadelete, detect, settings
+from . import datadelete, detect, ipcat, settings
 
 PURGE_INTERVAL = 3600  # seconds between automatic retention runs
+ENRICH_DIR = os.environ.get("ENRICH_SYNC_DIR", "/enrich")
+ENRICH_ENABLED = os.environ.get("ENRICH_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 from .webanalysis import compute_tags, header_map
 
 MAX_LINE = 2 * 1024 * 1024
@@ -155,6 +157,7 @@ class Store:
                 conn.execute(f"ALTER TABLE ip_stats ADD COLUMN {col} INTEGER DEFAULT 0")
         detect.init(conn)
         datadelete.init(conn)
+        ipcat.init(conn)
         conn.commit()
         conn.close()
 
@@ -264,7 +267,7 @@ class Ingestor(threading.Thread):
             self.backfill_web()
         except Exception as exc:
             self.last_error = f"backfill {type(exc).__name__}: {exc}"[:300]
-        last_purge = 0.0
+        last_purge = last_enrich = 0.0
         while True:
             try:
                 self.poll()
@@ -281,6 +284,12 @@ class Ingestor(threading.Thread):
                     last_purge = time.time()
             except Exception as exc:
                 self.last_error = f"retention: {type(exc).__name__}: {exc}"[:300]
+            if time.time() - last_enrich > 10:
+                last_enrich = time.time()
+                try:
+                    ipcat.sync(self.conn, ENRICH_DIR, int(settings.get(self.conn, "enrich_ttl_days")), ENRICH_ENABLED)
+                except Exception as exc:  # enrichment problems never stop ingestion
+                    self.last_error = f"enrich: {type(exc).__name__}: {exc}"[:300]
             try:
                 if self.conn.execute("SELECT 1 FROM state WHERE k='vacuum_request'").fetchone():
                     with self.conn:

@@ -315,7 +315,20 @@ async def _settings_page(self, request: web.Request, errors: list | None = None,
         stats["db_mb"] = 0
     page_size = one("PRAGMA page_size")
     stats["free_mb"] = round(one("PRAGMA freelist_count") * page_size / 1048576, 1)
+    from . import ingest
+    try:
+        with open(os.path.join(ingest.ENRICH_DIR, "status.json"), encoding="utf-8") as fh:
+            est = json.load(fh)
+        est = est if isinstance(est, dict) else {}
+    except (OSError, ValueError):
+        est = {}
+    enrich = {"state": str(est.get("state", ""))[:20], "done": est.get("done", 0) if isinstance(est.get("done"), int) else 0,
+              "total": est.get("total", 0) if isinstance(est.get("total"), int) else 0,
+              "looked_up": one("SELECT COUNT(*) FROM ip_enrich"),
+              "waiting": one("SELECT COUNT(*) FROM ip_stats s LEFT JOIN ip_enrich e ON e.ip = s.ip WHERE e.ip IS NULL"),
+              "enabled": ingest.ENRICH_ENABLED}
     return self.v.render("settings.html", retention=settings.get(self.rw, "retention_days"),
+                         enrich_ttl=settings.get(self.rw, "enrich_ttl_days"), enrich=enrich,
                          dash=settings.get(self.rw, "dashboard_range"), ranges=settings.RANGES,
                          last=settings.get_state(self.rw, "last_purge"), stats=stats, errors=errors or [],
                          saved=saved or request.query.get("saved") == "1",
@@ -363,7 +376,7 @@ async def _delete_confirm(self, request: web.Request):
     kind, target = _delete_target(await request.post())
     counts = datadelete.plan(self.rw, kind, target)
     return self.v.render("delete_confirm.html", kind=kind, target=target, counts=counts,
-                         total=sum(v for k, v in counts.items() if k != "iocs_shared"), nav="settings")
+                         total=sum(v for k, v in counts.items() if k not in ("iocs_shared", "override")), nav="settings")
 
 
 async def _delete_run(self, request: web.Request):

@@ -1,0 +1,88 @@
+# Source IP categories (used to flag search engines, scanners, clouds, ... in the admin UI).
+#
+# Each entry matches on any of these keys (all optional; one matching key is enough):
+#   asn:        [AS numbers]                       from Team Cymru (IP -> origin AS)
+#   cidr:       ["192.0.2.0/24", ...]              the source IP is inside one of them
+#   ptr_suffix: [example.com, ...]                 reverse DNS name equals or ends with ".<suffix>"
+#   org:        regular expression                 RDAP network name / organisation or AS name
+#   ptr_regex:  regular expression                 reverse DNS name
+#   ua:         regular expression                 any HTTP User-Agent sent by the IP
+#   tor:        true                               the IP is a Tor exit (Tor Project DNS exit list)
+# Extra key:
+#   verify_ptr: true   the entry only counts when the reverse DNS name ends with one of ptr_suffix
+#                      AND resolves back to the same IP (forward-confirmed).  An IP that sends a
+#                      matching `ua` without that proof is categorised as "spoofed_crawler".
+#
+# Order matters only inside a category; categories are ranked by `rank` (lower wins) and every
+# matching category is kept as an extra flag.  Regular expressions are case-insensitive.
+# To add a service: append an entry, rebuild the admin image (docker compose up -d --build admin);
+# existing IPs are re-categorised automatically on the next start.
+
+categories:
+  search_engine:   {label: Search engine, rank: 10}
+  spoofed_crawler: {label: Spoofed crawler, rank: 15}
+  scanner:         {label: ASM / scanner, rank: 20}
+  research:        {label: Research, rank: 30}
+  tor:             {label: Tor exit, rank: 40}
+  cloud:           {label: Cloud / hosting, rank: 60}
+  unknown:         {label: Unknown, rank: 99}
+
+entries:
+  # ----------------------------------------------------------- search engines (PTR verified)
+  - {name: Googlebot, category: search_engine, verify_ptr: true,
+     ua: 'googlebot|google-inspectiontool|googleother|storebot-google|adsbot-google|mediapartners-google|feedfetcher-google',
+     ptr_suffix: [googlebot.com, google.com, googleusercontent.com]}
+  - {name: Bingbot, category: search_engine, verify_ptr: true, ua: 'bingbot|adidxbot|bingpreview|msnbot',
+     ptr_suffix: [search.msn.com]}
+  - {name: Applebot, category: search_engine, verify_ptr: true, ua: 'applebot', ptr_suffix: [applebot.apple.com]}
+  - {name: YandexBot, category: search_engine, verify_ptr: true, ua: 'yandex(bot|images|mobilebot|accessibilitybot|metrika)?/',
+     ptr_suffix: [yandex.ru, yandex.net, yandex.com]}
+  - {name: Baiduspider, category: search_engine, verify_ptr: true, ua: 'baiduspider', ptr_suffix: [baidu.com, baidu.jp]}
+  - {name: PetalBot, category: search_engine, verify_ptr: true, ua: 'petalbot', ptr_suffix: [petalsearch.com, aspiegel.com]}
+  - {name: SeznamBot, category: search_engine, verify_ptr: true, ua: 'seznambot', ptr_suffix: [seznam.cz]}
+  - {name: DuckDuckBot, category: search_engine, verify_ptr: true, ua: 'duckduckbot', ptr_suffix: [duckduckgo.com]}
+
+  # ------------------------------------------------------ attack surface / internet scanners
+  - {name: Censys, category: scanner, asn: [398324, 398705, 398722], ptr_suffix: [censys-scanner.com],
+     org: 'censys', ua: 'censysinspect|censys\.io'}
+  - {name: Shodan, category: scanner, ptr_suffix: [shodan.io], org: 'shodan'}
+  - {name: BinaryEdge, category: scanner, ptr_suffix: [binaryedge.ninja], org: 'binaryedge'}
+  - {name: Shadowserver, category: scanner, ptr_suffix: [shadowserver.org], org: 'shadowserver'}
+  - {name: Rapid7 Project Sonar, category: scanner, ptr_suffix: [sonar.rapid7.com, rapid7.com], org: 'rapid7'}
+  - {name: Stretchoid, category: scanner, ptr_suffix: [stretchoid.com], ua: 'stretchoid'}
+  - {name: Palo Alto Cortex Xpanse, category: scanner, ptr_suffix: [expanse.co, xpanse.paloaltonetworks.com],
+     ua: 'expanse, a palo alto networks company|xpanse'}
+  - {name: ONYPHE, category: scanner, ptr_suffix: [onyphe.net, probe.onyphe.net], org: 'onyphe', ua: 'onyphe'}
+  - {name: LeakIX, category: scanner, ua: 'l9explore|l9tcpid|leakix'}
+  - {name: Driftnet, category: scanner, ptr_suffix: [driftnet.io], ua: 'driftnet'}
+  - {name: InterneTTL, category: scanner, ptr_suffix: [internettl.org], org: 'internettl'}
+  - {name: internet-measurement.com, category: scanner, ptr_suffix: [internet-measurement.com],
+     ua: 'internet-measurement\.com'}
+  - {name: Modat, category: scanner, ptr_suffix: [modat.io], ua: 'modat'}
+  - {name: Netcraft, category: scanner, ua: 'netcraft'}
+  - {name: CriminalIP, category: scanner, ptr_suffix: [criminalip.com], org: 'ai spera', ua: 'criminalip'}
+  - {name: FOFA / Quake / ZoomEye (UA), category: scanner, ua: 'fofa|quake|zoomeye'}
+  - {name: Generic scanner UA, category: scanner, ua: 'zgrab|masscan|nmap scripting engine|nuclei|httpx - open-source'}
+
+  # ------------------------------------------------------------------------- research
+  - {name: University of Michigan (researchscan), category: research, ptr_suffix: [eecs.umich.edu, umich.edu]}
+  - {name: Academic scan (PTR), category: research, ptr_regex: 'researchscan|research-scan|scanner\.[a-z0-9-]+\.edu$'}
+
+  # ---------------------------------------------------------------------- Tor exits
+  - {name: Tor exit, category: tor, tor: true}
+
+  # ------------------------------------------------------------------- cloud / hosting
+  - {name: Amazon AWS, category: cloud, asn: [16509, 14618], org: 'amazon|\baws\b'}
+  - {name: Google Cloud, category: cloud, asn: [396982, 15169, 19527], org: 'google cloud|google llc'}
+  - {name: Microsoft Azure, category: cloud, asn: [8075, 8068], org: 'microsoft'}
+  - {name: DigitalOcean, category: cloud, asn: [14061], org: 'digitalocean'}
+  - {name: OVH, category: cloud, asn: [16276], org: '\bovh'}
+  - {name: Hetzner, category: cloud, asn: [24940, 213230], org: 'hetzner'}
+  - {name: Akamai / Linode, category: cloud, asn: [63949], org: 'linode|akamai'}
+  - {name: Vultr, category: cloud, asn: [20473], org: 'vultr|choopa|the constant company'}
+  - {name: Alibaba Cloud, category: cloud, asn: [45102, 37963], org: 'alibaba|aliyun'}
+  - {name: Tencent Cloud, category: cloud, asn: [132203, 45090], org: 'tencent'}
+  - {name: Oracle Cloud, category: cloud, asn: [31898], org: 'oracle (public )?cloud|oracle corporation'}
+  - {name: Contabo, category: cloud, asn: [51167], org: 'contabo'}
+  - {name: Scaleway, category: cloud, asn: [12876], org: 'scaleway|online s\.a\.s'}
+  - {name: Huawei Cloud, category: cloud, asn: [136907], org: 'huawei cloud|huaweicloud'}

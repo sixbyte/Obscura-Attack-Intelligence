@@ -11,6 +11,7 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 | `sensor` コンテナ | HTTP / HTTPS / SSH を待ち受け、すべての通信を JSON Lines で記録 |
 | `winsensor` コンテナ | SMB / LDAP / LDAPS / WinRM (HTTP/HTTPS) を待ち受け（同じイメージ・別コンテナ・別ネットワーク・別ログ） |
 | `rules-updater` コンテナ | 管理画面から要求されたときに GitHub から公式ルールを取得（外向きは HTTPS のみ） |
+| `enricher` コンテナ | 送信元 IP を調べる（RDAP whois・逆引き DNS・AS・Tor 出口）（外向きは HTTPS と固定の DNS サーバーのみ） |
 | `egress-guard` コンテナ | 外向き通信の遮断ルールを自動で適用し、消えたら再適用。ルールが入るまでセンサーは起動しない |
 | `admin` コンテナ | ログを読み取り専用で取り込み、統計・IOC・SSH 操作記録・分析画面を表示（**ホストの 127.0.0.1 のみ**で公開） |
 
@@ -65,10 +66,22 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 - **Events**: プロトコル・イベント種別・IP・キーワードで絞り込み。詳細画面ではヘッダー、ペイロードのテキスト表示と 16 進ダンプ、生 JSON を表示します。
 - **SSH sessions**: セッション一覧と端末風の操作記録（コマンドと出力）。
 - **IOC**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` を件数・初回/最終観測付きで一覧し、CSV / JSON でエクスポートできます。
-- **Source IP**: IP ごとの Web / SSH / SMB / LDAP / WinRM の件数。
+- **Source IP**: IP ごとの Web / SSH / SMB / LDAP / WinRM の件数と、カテゴリ・ネットワーク・AS。[送信元 IP の調査と分類](#送信元-ip-の調査と分類)を参照。
+- **Networks / ASNs**: レジストリのネットワーク（CIDR）または AS ごとに、IP 数・イベント・検知・SSH セッション・初回/最終観測・カテゴリ・上位ルールを集計し、IP 一覧へ掘り下げられます。
+- **データ削除**: Source IP・Attacker timeline・SSH セッションの各画面（と Settings）から、1 つの IP またはセッションのデータを、テーブルごとの件数を示す確認画面を経て削除できます。削除後は Settings の **Reclaim space (VACUUM)** で DB ファイルを縮小できます。
 - **Settings**: データの保持日数（既定 **30 日**、`0` で無期限）と Dashboard の既定の表示期間。管理コンテナ内の定期処理が 1 時間ごと（と設定の保存直後）に、保持期間より古いイベント・Web リクエスト・検知・セッション・IP 統計・IOC を削除します。ルールと設定は削除されません。センサーの生ログはサイズでローテーション（`LOG_MAX_BYTES` × `LOG_BACKUPS`）、検体は合計サイズで上限（`QUARANTINE_MAX_TOTAL`）があります。`ADMIN_MAX_EVENTS` は任意の件数上限です（0 = なし）。
 
 分析画面の時刻は `ADMIN_TZ`（既定 `Asia/Tokyo`）で表示します。期間フィルタは `YYYY-MM-DD` または `YYYY-MM-DD HH:MM` で入力します。
+
+### 送信元 IP の調査と分類
+送信元 IP を自動で調べて分類し、検索エンジンのクローラーや Censys・Shodan などの ASM スキャナーを実際の攻撃と見分けやすくします。
+
+- **調べる内容**: レジストリのネットワーク（RDAP whois: CIDR / 範囲、ネット名、組織、国）、AS と AS 名（Team Cymru の DNS による IP→AS）、正引きで確認した逆引き名（逆引き名が同じ IP に戻ること）、Tor 出口かどうか（Tor Project の DNS 出口リスト）。結果は IP ごとに 14 日間キャッシュします（Settings の *Source IP lookups*）。新しい IP は到着時に自動でキューに入り、Attacker timeline の **Re-lookup** で 1 件ずつ再取得できます。
+- **カテゴリ**: `Search engine`、`Spoofed crawler`、`ASM / scanner`、`Research`、`Tor exit`、`Cloud / hosting`、`Unknown`。定義は [`admin/hpadmin/ipcategories.yml`](admin/hpadmin/ipcategories.yml) にあり、ASN・CIDR・逆引き名の接尾辞/パターン・RDAP / AS 名・HTTP User-Agent で判定します。追加するにはこのファイルにエントリを足して admin イメージを再ビルドします（既存の IP は自動で再分類されます）。
+- **クローラーの検証**: 検索エンジンと判定するのは、逆引き名がそのクローラーのもの（例: `*.googlebot.com`）で、**かつ**その名前が同じ IP に正引きできる場合だけです。クローラーの User-Agent を名乗っているのに確認できない IP は **Spoofed crawler** になります。スキャナーの逆引き判定も正引き確認が必要で、User-Agent だけの一致は「(unverified)」と表示します。
+- **表示場所**: Events・Source IP・Attacker timeline・SSH セッション・Networks / ASNs にカテゴリのバッジを表示します。Events・Source IP・Networks・ASNs ではカテゴリで絞り込み、「Hide」で検索エンジンやスキャナーを除外できます。IP のカテゴリは Attacker timeline の画面で手動設定でき、手動の設定は別に保存されて常に優先されます。
+- **分離**: 管理画面は引き続きインターネットに出ません。調査は別の `enricher` コンテナ（同じイメージ、非 root、読み取り専用、公開ポートなし）で行い、管理画面とは `enrich-sync` ボリュームの JSON ファイルだけでやり取りします。`egress-guard` がそのネットワーク（`hp-enr0`）を、公開アドレスへの TCP 443 と `ENRICH_DNS`（既定 `1.1.1.1,9.9.9.9`）への DNS だけに制限し、コンテナにはシステムのリゾルバーがありません。HTTPS の接続先は `data.iana.org` と 5 つの RIR の RDAP サーバー（`rdap.arin.net`、`rdap.db.ripe.net`、`rdap.apnic.net`、`rdap.lacnic.net`、`rdap.afrinic.net`）だけで、TLS 検証・サイズ上限あり、リダイレクトもこれらの間だけです。送るのは IP だけです（正引き確認では、その IP 自身が返した逆引き名も送ります）。応答はすべて信頼できないデータとして扱い、両方のコンテナで型と長さを検査し、エスケープした文字列として表示してリンクにはしません。
+- IP のデータを削除すると調査結果と自動カテゴリも削除され、保持期間の処理でも IP 統計と一緒に消えます。手動カテゴリは残ります。`ENRICH_ENABLED=false` で新しい調査を止められます。
 
 ## 検知ルールと LLM による検知エンジニアリング
 
@@ -160,6 +173,7 @@ docker compose up -d --build
 - Docker ホストのネットワーク名前空間（`network_mode: host`）で動きます。Linux ではホスト自身、Docker Desktop（macOS / Windows）では Docker の VM なので、どちらでも同じ設定で動作します。
 - dockerd が nf_tables と legacy のどちらの iptables を使っているかを判別し、同じものを使います。
 - `EGRESS_CHECK_INTERVAL` 秒（既定 30）ごとにルールを確認し、消えていれば（ファイアウォールの再読み込みなど）再適用します。
+- `rules-updater` のネットワーク（`hp-upd0`）は外向き TCP 443 だけ、`enricher` のネットワーク（`hp-enr0`）は公開アドレスへの TCP 443 と `ENRICH_DNS` への DNS だけを許可します。`ENRICH_DNS` を変えたら `docker compose up -d --force-recreate egress-guard enricher` で再適用してください。
 - **フェイルクローズ**: `sensor`、`winsensor`、`admin` は `egress-guard` が healthy になるまで起動しません。
 - 持つ権限は `NET_ADMIN` / `NET_RAW` だけで、ルート FS は読み取り専用、公開ポートはなく、攻撃トラフィックを受けることはありません。
 - スタックを止めてもルールは残ります。手動で外す場合は `sudo ./scripts/egress-firewall.sh remove`（Docker Desktop では「運用上の注意」のとおり VM 内で実行）。
@@ -233,6 +247,12 @@ admin/hpadmin/mcp.py          MCP サーバー（LLM による検知エンジニ
 admin/hpadmin/contrib.py      ルールの書き出し・伏せ字化・埋め込みテスト
 admin/hpadmin/officialset.py  公式ルールの管理（同梱分のインストール、GitHub 更新、差分、適用、ロールバック）
 admin/hpadmin/updater.py      rules-updater コンテナ（GitHub から rules/ を取得）
+admin/hpadmin/enricher.py     enricher コンテナ（RDAP・逆引き DNS・AS・Tor 出口の調査）
+admin/hpadmin/dnsclient.py    enricher が使う最小限の DNS クライアント
+admin/hpadmin/ipcat.py        調査キュー / 結果の取り込み、IP の分類
+admin/hpadmin/ipcategories.yml  送信元 IP のカテゴリ定義（検索エンジン・スキャナー・クラウドなど）
+admin/hpadmin/ipviews.py      Networks / ASNs 画面、カテゴリの手動設定、再取得
+admin/hpadmin/datadelete.py   IP / セッション単位のデータ削除、VACUUM
 rules/                        公式検知ルール（1 ルール 1 YAML ファイル）
 docs/rule-guide.md            ルールの書き方
 .github/                      CI ワークフロー、PR・Issue テンプレート

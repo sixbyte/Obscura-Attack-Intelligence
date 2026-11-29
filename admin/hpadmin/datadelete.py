@@ -72,6 +72,8 @@ def plan(conn: sqlite3.Connection, kind: str, target: str) -> dict:
                                "(last_src_ip=? AND count<=1)", (target, target)),
             "iocs_shared": _one(conn, "SELECT COUNT(*) FROM iocs WHERE last_src_ip=? AND count>1 AND "
                                       "NOT (type='source_ip' AND value=?)", (target, target)),
+            "ip_enrich": _one(conn, "SELECT COUNT(*) FROM ip_enrich WHERE ip=?", (target,)),
+            "override": _one(conn, "SELECT COUNT(*) FROM ip_category_override WHERE ip=?", (target,)),
         }
     ev = "SELECT id FROM events WHERE session=?"
     return {
@@ -100,6 +102,7 @@ def delete(conn: sqlite3.Connection, kind: str, target: str, *, shared_iocs: boo
             cond = "last_src_ip=?" if shared_iocs else "(last_src_ip=? AND count<=1)"
             counts["iocs"] = conn.execute(f"DELETE FROM iocs WHERE (type='source_ip' AND value=?) OR {cond}",
                                           (target, target)).rowcount
+            counts["ip_enrich"] = _drop_enrichment(conn, target)
         else:
             ev = "SELECT id FROM events WHERE session=?"
             ips = [r[0] for r in conn.execute("SELECT DISTINCT src_ip FROM events WHERE session=? AND src_ip!=''",
@@ -116,9 +119,19 @@ def delete(conn: sqlite3.Connection, kind: str, target: str, *, shared_iocs: boo
                     counts["ip_stats"] += conn.execute("DELETE FROM ip_stats WHERE ip=?", (ip,)).rowcount
                     counts["iocs"] += conn.execute("DELETE FROM iocs WHERE type='source_ip' AND value=?",
                                                    (ip,)).rowcount
+                    counts["ip_enrich"] = counts.get("ip_enrich", 0) + _drop_enrichment(conn, ip)
         conn.execute("INSERT INTO deletions(ts, actor, remote, kind, target, counts) VALUES(?,?,?,?,?,?)",
                      (now_iso(), actor[:64], remote[:64], kind, target, json.dumps(counts)))
     return counts
+
+
+def _drop_enrichment(conn: sqlite3.Connection, ip: str) -> int:
+    """Whois / reverse DNS data and the automatic category.  A manual category (ip_category_override)
+    is a decision by the operator, like a setting, and is kept so it applies again if the IP returns."""
+    n = conn.execute("DELETE FROM ip_enrich WHERE ip=?", (ip,)).rowcount
+    conn.execute("DELETE FROM ip_category WHERE ip=?", (ip,))
+    conn.execute("DELETE FROM ip_enrich_req WHERE ip=?", (ip,))
+    return n
 
 
 def _decrement_stats(conn: sqlite3.Connection, session: str) -> None:

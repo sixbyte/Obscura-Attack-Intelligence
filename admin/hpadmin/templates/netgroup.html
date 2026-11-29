@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import catbadge, catfilter %}
+{% block body %}
+<h2>{{ 'Network' if kind == 'networks' else 'AS' }} <code>{{ sel|vis if kind == 'networks' else 'AS' ~ sel }}</code>
+  {% if info %}<small>{{ (info.net_name if kind == 'networks' else info.as_name)|vis(100) if (info.net_name if kind == 'networks' else info.as_name) else '' }}</small>{% endif %}</h2>
+<p><a href="/{{ kind }}">← All {{ title|lower }}</a>{% if info %} · {{ info.org|vis(120) if info.org else '' }} {{ info.country|vis(8) if info.country else '' }}{% endif %}</p>
+<form class="filters" method="get"><input type="hidden" name="{{ param }}" value="{{ sel }}">{{ catfilter('', xcat) }} <button>Filter</button></form>
+<div class="tiles">
+  <div class="tile"><span>IPs</span><b>{{ rows|length }}</b></div>
+  <div class="tile"><span>Events</span><b>{{ rows|sum(attribute='events') }}</b></div>
+  <div class="tile"><span>Detections</span><b>{{ rows|sum(attribute='detections') }}</b></div>
+  <div class="tile"><span>SSH sessions</span><b>{{ rows|sum(attribute='sessions') }}</b></div>
+</div>
+<section class="card"><h3>Source IPs</h3>
+<table class="grid">
+  <tr><th>IP</th><th>Category</th><th>{{ 'AS' if kind == 'networks' else 'Network' }}</th><th>Reverse DNS</th><th>Events</th><th>Detections</th><th>SSH sessions</th><th>First seen</th><th>Last seen</th></tr>
+  {% for r in rows %}
+  <tr><td><a href="/attacker?ip={{ r.ip|urlencode }}&amp;ssh=1"><code>{{ r.ip|vis }}</code></a></td><td>{{ catbadge(cats.get(r.ip)) }}</td>
+      <td class="nw">{% if kind == 'networks' %}{% if r.asn %}<a href="/asns?asn={{ r.asn }}">AS{{ r.asn }}</a>{% endif %}{% else %}{% if r.net_cidr %}<a href="/networks?cidr={{ r.net_cidr|urlencode }}"><code>{{ r.net_cidr|vis }}</code></a>{% endif %}{% endif %}</td>
+      <td>{% if r.ptr %}<code>{{ r.ptr|vis(80) }}</code>{{ ' ✓' if r.ptr_verified else '' }}{% endif %}</td>
+      <td>{{ r.events }}</td><td>{{ r.detections }}</td><td>{{ r.sessions }}</td><td class="nw">{{ r.first_seen|lt }}</td><td class="nw">{{ r.last_seen|lt }}</td></tr>
+  {% else %}<tr><td colspan="9" class="muted">No IPs</td></tr>{% endfor %}
+</table>
+</section>
+<section class="card"><h3>Rules hit</h3>
+<table class="grid"><tr><th>Rule</th><th>Level</th><th>Detections</th><th>IPs</th></tr>
+  {% for r in rules %}<tr><td><a href="/rules/{{ r.rule_id }}">{{ r.title|vis(120) }}</a></td><td>{{ r.level or '' }}</td><td>{{ r.n }}</td><td>{{ r.ips }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No detections</td></tr>{% endfor %}
+</table>
+</section>
+{% endblock %}

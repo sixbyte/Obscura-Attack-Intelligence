@@ -43,6 +43,7 @@ services:
       - /tmp:size=1m,mode=1777,noexec,nosuid,nodev
     environment:
       EGRESS_CHECK_INTERVAL: ${EGRESS_CHECK_INTERVAL:-30}
+      ENRICH_DNS: ${ENRICH_DNS:-1.1.1.1,9.9.9.9}     # the only DNS servers the enricher may reach
     healthcheck:
       test: ["CMD", "/usr/local/bin/egress-firewall.sh", "check"]
       interval: 10s
@@ -161,12 +162,14 @@ services:
       RULES_BRANCH: ${RULES_BRANCH:-main}
       RULES_UPDATE_ENABLED: ${RULES_UPDATE_ENABLED:-true}
       RULES_CONTRIB_REPO: ${RULES_CONTRIB_REPO:-}    # where "Contribute" opens pull requests (default: RULES_REPO)
+      ENRICH_ENABLED: ${ENRICH_ENABLED:-true}       # hand new source IPs to the enricher container
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro
       - ./rules:/rules:ro             # official rules bundled with this checkout (installed after git pull)
       - official-rules:/official      # active official rule set + backups (updated from the UI)
       - rules-sync:/sync              # hand-off with the rules-updater container
+      - enrich-sync:/enrich           # hand-off with the enricher container
       - admin-data:/data
     networks: [hp_admin]
     dns: [127.0.0.1]
@@ -196,6 +199,29 @@ services:
       admin: { condition: service_started }          # the image is built by the admin service
       egress-guard: { condition: service_healthy }
 
+  # Looks up source IPs (RDAP whois, reverse DNS, ASN, Tor exit) for the admin UI.
+  # Own network (hp-enr0) that the egress guard limits to outbound TCP 443 and DNS to ENRICH_DNS
+  # (no private/LAN addresses, not the host); no published ports; it only exchanges JSON files
+  # with the admin UI through the enrich-sync volume and is sent nothing but the IPs to look up.
+  enricher:
+    <<: *hardening
+    image: honeypot-admin:local
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hpadmin.enricher"]
+    user: "10002:10002"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      ENRICH_DNS: ${ENRICH_DNS:-1.1.1.1,9.9.9.9}
+      ENRICH_DELAY: ${ENRICH_DELAY:-2}             # seconds between two IP lookups (rate limit)
+    volumes:
+      - enrich-sync:/enrich
+    networks: [hp_enr]
+    dns: [127.0.0.1]               # no system resolver: lookups go only to ENRICH_DNS
+    depends_on:
+      admin: { condition: service_started }          # the image is built by the admin service
+      egress-guard: { condition: service_healthy }
+
 volumes:
   sensor-data:
   sensor-logs:
@@ -204,6 +230,7 @@ volumes:
   win-logs:
   official-rules:
   rules-sync:
+  enrich-sync:
 
 networks:
   # sensor network: no inter-container traffic, no NAT (masquerade) = no egress
@@ -232,6 +259,14 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
     ipam:
       config: [{ subnet: "${UPD_SUBNET:-172.31.253.0/24}" }]
+  # enricher network: outbound HTTPS + DNS to ENRICH_DNS only (enforced by egress-guard)
+  hp_enr:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-enr0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${ENR_SUBNET:-172.31.254.0/24}" }]
   # admin network: separate from the sensors (not mutually reachable)
   hp_admin:
     driver: bridge

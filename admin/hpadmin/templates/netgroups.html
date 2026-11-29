@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import catfilter %}
+{% block body %}
+<h2>{{ title }}</h2>
+<p class="muted">Source IPs grouped by {{ 'the registry network (RDAP; the routed prefix when RDAP has no answer)' if kind == 'networks' else 'origin autonomous system (Team Cymru IP-to-ASN)' }}.
+  {% if pending %}{{ pending }} IPs are not looked up yet and are not shown.{% endif %}</p>
+<div class="chips">
+  <a href="?" class="{{ 'on' if not sort else '' }}">By events</a>
+  <a href="?sort=ips" class="{{ 'on' if sort == 'ips' else '' }}">By IPs</a>
+  <a href="?sort=detections" class="{{ 'on' if sort == 'detections' else '' }}">By detections</a>
+  <a href="?sort=last" class="{{ 'on' if sort == 'last' else '' }}">By last seen</a>
+</div>
+<form class="filters" method="get"><input type="hidden" name="sort" value="{{ sort }}">{{ catfilter('', xcat) }} <button>Filter</button></form>
+<table class="grid">
+  <tr><th>{{ 'Network' if kind == 'networks' else 'AS' }}</th><th>Name</th><th>CC</th><th>IPs</th><th>Events</th><th>Detections</th><th>SSH sessions</th><th>Categories</th><th>Top rules</th><th>First seen</th><th>Last seen</th></tr>
+  {% for r in rows %}
+  <tr><td class="nw"><a href="?{{ param }}={{ r.k|urlencode }}{% for c in xcat %}&amp;xcat={{ c }}{% endfor %}"><code>{{ r.k|vis if kind == 'networks' else 'AS' ~ r.k }}</code></a></td>
+      <td>{% if kind == 'networks' %}{{ r.net_name|vis(60) if r.net_name else '' }} <small class="muted">{{ r.org|vis(60) if r.org else '' }}</small>{% else %}{{ r.as_name|vis(80) if r.as_name else '' }}{% endif %}</td>
+      <td>{{ r.country|vis(8) if r.country else '' }}</td><td>{{ r.ips }}</td><td>{{ r.events }}</td><td>{{ r.detections }}</td><td>{{ r.sessions }}</td>
+      <td>{% for c, n in cats.get(r.k, []) %}<span class="cat cat-{{ c }}">{{ categories[c].label if c in categories else c }} {{ n }}</span> {% endfor %}</td>
+      <td>{% for t, n in rules.get(r.k, []) %}<small>{{ t|vis(60) }} ({{ n }})</small>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td class="nw">{{ r.first|lt if r.first else '' }}</td><td class="nw">{{ r.last|lt if r.last else '' }}</td></tr>
+  {% else %}<tr><td colspan="11" class="muted">No looked-up IPs yet</td></tr>{% endfor %}
+</table>
+{% endblock %}

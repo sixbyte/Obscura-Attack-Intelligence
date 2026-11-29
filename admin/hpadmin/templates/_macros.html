@@ -18,3 +18,13 @@
   {% if more %}<a href="?{{ params }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
 </div>
 {%- endmacro %}
+{% macro catbadge(c) -%}
+{% if c %}<span class="cat cat-{{ c.category }}" title="{{ categories[c.category].label if c.category in categories else c.category }}{{ ' (set manually)' if c.manual else '' }}">{{ (c.label or (categories[c.category].label if c.category in categories else c.category))|vis(40) }}{{ ' ✎' if c.manual else '' }}</span>{% endif %}
+{%- endmacro %}
+{% macro catfilter(cat, xcat) -%}
+<select name="cat" title="Show only one category">
+  <option value="">Category: all</option>
+  {% for k, v in categories.items() %}<option value="{{ k }}" {{ 'selected' if cat == k else '' }}>{{ v.label }}</option>{% endfor %}
+</select>
+<span class="hide">Hide:{% for k, v in categories.items() if k != 'unknown' %} <label><input type="checkbox" name="xcat" value="{{ k }}" {{ 'checked' if k in xcat else '' }}> {{ v.label }}</label>{% endfor %}</span>
+{%- endmacro %}

@@ -11,6 +11,10 @@
      <span class="muted">— 0 keeps everything forever. Default 30.</span></p>
   <p class="muted">Events, web requests, detections, SSH sessions, per-IP statistics and IOCs last seen before the cutoff are deleted automatically every hour.
      Detection rules and settings are never deleted. Raw sensor logs are size-rotated separately (LOG_MAX_BYTES × LOG_BACKUPS) and quarantined samples are capped by QUARANTINE_MAX_TOTAL.</p>
+  <h3>Source IP lookups (whois / reverse DNS)</h3>
+  <p><label>Look an IP up again after <input type="number" name="enrich_ttl_days" value="{{ enrich_ttl }}" min="1" max="365" style="width:6em"> days</label>
+     <span class="muted">— default 14. New IPs are looked up automatically by the enricher container (RDAP over HTTPS, DNS for reverse names / AS / Tor exits; only the IP is sent).</span></p>
+  <p class="muted">Enricher: {% if enrich.state %}{{ enrich.state }} {{ enrich.done }}/{{ enrich.total }}{% else %}no status yet{% endif %} · {{ enrich.looked_up }} IPs looked up, {{ enrich.waiting }} waiting{% if not enrich.enabled %} · disabled (ENRICH_ENABLED=false){% endif %}</p>
   <h3>Dashboard</h3>
   <p><label>Default period <select name="dashboard_range">{% for k, v in ranges.items() %}<option value="{{ k }}" {{ 'selected' if dash == k else '' }}>{{ v[0] }}</option>{% endfor %}</select></label>
      <span class="muted">— default 2 weeks</span></p>

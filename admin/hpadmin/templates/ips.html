@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import pager %}
+{% from "_macros.html" import pager, catbadge, catfilter %}
 {% block body %}
 <div class="chips">
   <a href="/ips" class="{{ 'on' if not sort else '' }}">By total</a>
@@ -7,13 +7,21 @@
   <a href="/ips?sort=ssh" class="{{ 'on' if sort == 'ssh' else '' }}">By SSH auth attempts</a>
   <a href="/ips?sort=web" class="{{ 'on' if sort == 'web' else '' }}">By web</a>
 </div>
+<form class="filters" method="get" action="/ips">
+  <input type="hidden" name="sort" value="{{ sort }}">
+  {{ catfilter(cat, xcat) }}
+  <button>Filter</button> <a href="/ips">Clear</a>
+</form>
 <table class="grid">
-  <tr><th>IP</th><th>HTTP</th><th>HTTPS</th><th>SSH conn</th><th>Auth attempts</th><th>Login</th><th>Commands</th><th>SMB</th><th>LDAP</th><th>WinRM</th><th>Win auth</th><th>First seen</th><th>Last seen</th><th></th></tr>
+  <tr><th>IP</th><th>Category</th><th>Network / AS</th><th>HTTP</th><th>HTTPS</th><th>SSH conn</th><th>Auth attempts</th><th>Login</th><th>Commands</th><th>SMB</th><th>LDAP</th><th>WinRM</th><th>Win auth</th><th>First seen</th><th>Last seen</th><th></th></tr>
   {% for r in rows %}
-  <tr><td><code>{{ r.ip|vis }}</code></td><td>{{ r.http }}</td><td>{{ r.https }}</td><td>{{ r.ssh_conn }}</td><td>{{ r.ssh_auth }}</td>
+  <tr><td><code>{{ r.ip|vis }}</code></td><td>{{ catbadge(cats.get(r.ip)) }}</td>
+      <td class="nw">{% if r.net_cidr %}<a href="/networks?cidr={{ r.net_cidr|urlencode }}"><code>{{ r.net_cidr|vis }}</code></a>{% endif %}
+        {% if r.asn %}<a href="/asns?asn={{ r.asn }}">AS{{ r.asn }}</a>{% endif %} {{ r.country|vis(8) if r.country else '' }}
+        {% if r.as_name or r.org %}<br><small class="muted">{{ (r.as_name or r.org)|vis(40) }}</small>{% endif %}</td><td>{{ r.http }}</td><td>{{ r.https }}</td><td>{{ r.ssh_conn }}</td><td>{{ r.ssh_auth }}</td>
       <td>{{ r.ssh_login }}</td><td>{{ r.commands }}</td><td>{{ r.smb }}</td><td>{{ r.ldap }}</td><td>{{ r.winrm }}</td><td>{{ r.win_auth }}</td><td class="nw">{{ r.first_seen|vis }}</td><td class="nw">{{ r.last_seen|vis }}</td>
       <td><a href="/attacker?ip={{ r.ip|urlencode }}&amp;ssh=1">Timeline</a> · <a href="/events?ip={{ r.ip|urlencode }}">Events</a> · <a href="/sessions?ip={{ r.ip|urlencode }}">Session</a> · <form method="post" action="/settings/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="ip"><input type="hidden" name="target" value="{{ r.ip }}"><button class="bad">Delete data</button></form></td></tr>
-  {% else %}<tr><td colspan="14" class="muted">No data</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="16" class="muted">No data</td></tr>{% endfor %}
 </table>
-{{ pager(page, more, {"sort": sort}|urlencode) }}
+{{ pager(page, more, params|urlencode) }}
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import catbadge %}
 {% macro bars(title, items, link) -%}
 <section class="card"><h3>{{ title }}</h3>
   {% if not items %}<p class="muted">No data</p>{% endif %}
@@ -9,7 +10,7 @@
 </section>
 {%- endmacro %}
 {% block body %}
-<h2>Attacker timeline <code>{{ ip|vis }}</code> <small>times in {{ tz_label }}</small></h2>
+<h2>Attacker timeline <code>{{ ip|vis }}</code> {{ catbadge(ipinfo.cat) }} <small>times in {{ tz_label }}</small></h2>
 <form class="filters" method="get" action="/attacker">
   <input name="ip" value="{{ ip }}" size="18">
   <label>From <input type="text" name="from" value="{{ f['from'] }}" placeholder="YYYY-MM-DD HH:MM" size="16" maxlength="19" pattern="\d{4}[-/]\d{2}[-/]\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?" title="YYYY-MM-DD or YYYY-MM-DD HH:MM ({{ tz_label }})"></label>
@@ -23,6 +24,44 @@
 <p><form method="post" action="/settings/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="ip"><input type="hidden" name="target" value="{{ ip }}"><button class="bad">Delete data</button></form> <span class="muted">— all stored data of this IP (asks for confirmation)</span></p>
 {% if truncated %}<div class="warn">Too many events: only the first {{ items|length }} events are shown. Narrow the time range.</div>{% endif %}
 
+<section class="card"><h3>Who is this? {{ catbadge(ipinfo.cat) }}</h3>
+{% set fx = ipinfo.facts %}
+<div class="cols">
+<table class="kv">
+  {% if fx %}
+  <tr><th>Network</th><td>{% if fx.net_cidr %}<a href="/networks?cidr={{ fx.net_cidr|urlencode }}"><code>{{ fx.net_cidr|vis }}</code></a>{% else %}—{% endif %}
+      {% if fx.net_start %}<small class="muted">{{ fx.net_start|vis(64) }} – {{ fx.net_end|vis(64) }}</small>{% endif %}</td></tr>
+  <tr><th>Net name / handle</th><td>{{ fx.net_name|vis(200) if fx.net_name else '—' }} <small class="muted">{{ fx.net_handle|vis(100) if fx.net_handle else '' }}</small></td></tr>
+  <tr><th>Organisation</th><td>{{ fx.org|vis(200) if fx.org else '—' }}</td></tr>
+  <tr><th>Country / registry</th><td>{{ (fx.country or fx.as_cc or '—')|vis(8) }} <small class="muted">{{ fx.registry|vis(100) if fx.registry else '' }}</small></td></tr>
+  <tr><th>AS</th><td>{% if fx.asn %}<a href="/asns?asn={{ fx.asn }}">AS{{ fx.asn }}</a> {{ fx.as_name|vis(200) if fx.as_name else '' }} <small class="muted">{{ fx.as_prefix|vis(64) if fx.as_prefix else '' }}</small>{% else %}—{% endif %}</td></tr>
+  <tr><th>Reverse DNS</th><td>{% if fx.ptr %}<code>{{ fx.ptr|vis(253) }}</code> {{ '(forward-confirmed)' if fx.ptr_verified else '(does not resolve back to this IP)' }}{% else %}—{% endif %}</td></tr>
+  <tr><th>Tor exit</th><td>{{ 'yes' if fx.tor else 'no' }}</td></tr>
+  <tr><th>Looked up</th><td>{{ fx.fetched|lt }}{% for e in fx.errors %}<br><small class="muted">{{ e|vis(200) }}</small>{% endfor %}</td></tr>
+  {% else %}
+  <tr><td class="muted">Not looked up yet{{ ' — queued' if ipinfo.pending else '' }}. The enricher container queries RDAP and DNS for new IPs automatically.</td></tr>
+  {% endif %}
+</table>
+<div>
+  {% set au = ipinfo.auto %}
+  <p><b>Automatic category:</b> {% if au %}{{ categories[au.category].label if au.category in categories else au.category }} — {{ au.label|vis(60) }}{% else %}—{% endif %}</p>
+  {% if au and au.reasons %}<ul class="reasons">{% for r in au.reasons %}<li>{{ r|vis(200) }}</li>{% endfor %}</ul>{% endif %}
+  {% if au and au.flags|length > 1 %}<p class="muted">Also matches: {% for c in au.flags[1:] %}{{ categories[c].label if c in categories else c }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  {% if ipinfo.override %}<p><b>Manual category:</b> {{ categories[ipinfo.override.category].label if ipinfo.override.category in categories else ipinfo.override.category }}
+     <small class="muted">by {{ ipinfo.override.actor|vis(64) }} {{ ipinfo.override.updated|lt }}</small></p>{% endif %}
+  <form method="post" action="/ip/override">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="ip" value="{{ ip }}">
+    <select name="category"><option value="">Automatic</option>{% for k, v in categories.items() %}<option value="{{ k }}" {{ 'selected' if ipinfo.override and ipinfo.override.category == k else '' }}>{{ v.label }}</option>{% endfor %}</select>
+    <input name="note" maxlength="100" size="20" placeholder="Label (optional)" value="{{ ipinfo.override.note if ipinfo.override else '' }}">
+    <button>Set category</button>
+  </form>
+  <form method="post" action="/ip/relookup" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="ip" value="{{ ip }}">
+    <button {{ 'disabled' if ipinfo.pending else '' }}>{{ 'Re-lookup queued…' if ipinfo.pending else 'Re-lookup whois / DNS' }}</button>
+  </form>
+</div>
+</div>
+</section>
 <div class="tiles">
   <div class="tile"><span>Events</span><b>{{ summary.count }}</b><small>Web {{ summary.web }}{% if f.ssh %} / other protocols {{ summary.ssh }}{% endif %}</small></div>
   <div class="tile"><span>First</span><b class="sm">{{ summary.first|lt if summary.first else '—' }}</b></div>

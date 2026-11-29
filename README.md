@@ -11,6 +11,7 @@ A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM
 | `sensor` container | Listens on HTTP / HTTPS / SSH and records every interaction as JSON Lines |
 | `winsensor` container | Listens on SMB / LDAP / LDAPS / WinRM (HTTP/HTTPS) — same image, separate container, network and log |
 | `rules-updater` container | Fetches official rules from GitHub when requested in the UI (outbound HTTPS only) |
+| `enricher` container | Looks up source IPs (RDAP whois, reverse DNS, ASN, Tor exit) for the admin UI (outbound HTTPS + DNS to fixed resolvers only) |
 | `egress-guard` container | Applies the egress firewall rules automatically and re-applies them if they disappear; the sensors start only after the rules are in place |
 | `admin` container | Ingests the logs read-only and shows statistics, IOCs, SSH transcripts and analysis views (published on **host 127.0.0.1 only**) |
 
@@ -65,10 +66,22 @@ Common: the sensor poses as a Windows domain environment (default `CORP` / `corp
 - **Events**: filter by protocol, event type, IP and keyword. The detail page shows headers, payload as text and hex dump, and the raw JSON.
 - **SSH sessions**: session list and a terminal-style transcript (commands and output).
 - **IOCs**: `source_ip` `credential` `username` `password` `password_set` `url` `domain` `ip_in_payload` `sha256` `md5` `user_agent` `ssh_client` `ssh_key` `tls_sni` `forward_target` `ntlm_hash` `ntlm_user` `ntlm_workstation` with counts and first/last seen, exportable as CSV / JSON.
-- **Source IPs**: per-IP counts for Web / SSH / SMB / LDAP / WinRM.
+- **Source IPs**: per-IP counts for Web / SSH / SMB / LDAP / WinRM, with category, network and AS. See [Source IP lookups and categories](#source-ip-lookups-and-categories).
+- **Networks / ASNs**: activity grouped by registry network (CIDR) or origin AS: IPs, events, detections, SSH sessions, first/last seen, categories and top rules, with a drill-down to the IPs.
+- **Delete data**: the Source IP, Attacker timeline and SSH session pages (and Settings) can delete everything stored for one IP or session after a confirmation page with per-table counts; **Reclaim space (VACUUM)** on Settings shrinks the database file afterwards.
 - **Settings**: data retention in days (default **30**, `0` = keep forever) and the dashboard's default period. A job in the admin container deletes events, web requests, detections, sessions, per-IP statistics and IOCs older than the retention period every hour (and right after the setting is saved). Rules and settings are never deleted. Raw sensor logs are size-rotated (`LOG_MAX_BYTES` × `LOG_BACKUPS`) and samples are capped (`QUARANTINE_MAX_TOTAL`). `ADMIN_MAX_EVENTS` is an optional hard cap (0 = none).
 
 Times in the analysis views are shown in `ADMIN_TZ` (default `Asia/Tokyo`). Time-range filters take `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+
+### Source IP lookups and categories
+Every source IP is looked up automatically and flagged, so that search-engine crawlers, attack-surface scanners (Censys, Shodan, …) and similar known traffic can be told apart from real attacks.
+
+- **What is looked up**: the registry network (RDAP whois: CIDR / range, net name, organisation, country), the origin AS and AS name (Team Cymru IP-to-ASN over DNS), the reverse DNS name with forward confirmation (the name must resolve back to the IP) and whether the IP is a Tor exit (Tor Project DNS exit list). Results are cached per IP for 14 days (Settings → *Source IP lookups*); new IPs are queued as they arrive and **Re-lookup** on the Attacker timeline page refreshes one IP.
+- **Categories**: `Search engine`, `Spoofed crawler`, `ASM / scanner`, `Research`, `Tor exit`, `Cloud / hosting`, `Unknown`. They are defined in [`admin/hpadmin/ipcategories.yml`](admin/hpadmin/ipcategories.yml) and match on ASN, CIDR, reverse DNS suffix / pattern, RDAP or AS name and HTTP User-Agent. To add a service, append an entry there and rebuild the admin image; existing IPs are re-categorised automatically.
+- **Crawler verification**: search engines count only when the reverse DNS name belongs to the crawler (e.g. `*.googlebot.com`) **and** resolves back to the same IP. An IP that sends a crawler User-Agent without that proof is flagged **Spoofed crawler**. Reverse-DNS matches for scanners also need forward confirmation; User-Agent-only matches are shown as "(unverified)".
+- **Where it shows**: category badges on Events, Source IPs, Attacker timeline, SSH sessions and the Networks / ASNs pages. Events, Source IPs, Networks and ASNs have a category filter and "Hide" checkboxes (e.g. hide search engines and scanners). The category of an IP can be set manually on its Attacker timeline page; the manual choice is stored separately and always wins.
+- **Isolation**: the admin UI still has no internet access. Lookups run in the separate `enricher` container (same image, non-root, read-only, no ports) that exchanges JSON files with the admin UI through the `enrich-sync` volume. `egress-guard` limits its network (`hp-enr0`) to outbound TCP 443 to public addresses and DNS to the resolvers in `ENRICH_DNS` (default `1.1.1.1,9.9.9.9`); the container has no system resolver. HTTPS goes only to `data.iana.org` and the five RIR RDAP servers (`rdap.arin.net`, `rdap.db.ripe.net`, `rdap.apnic.net`, `rdap.lacnic.net`, `rdap.afrinic.net`) with TLS verification, size caps and redirects only between those hosts. Nothing but the IP is sent (plus, for forward confirmation, the reverse DNS name the IP itself returned). All answers are treated as untrusted: they are type-checked and length-limited in both containers and shown as escaped text, never as links.
+- Deleting an IP's data also deletes its lookup result and automatic category; the retention job removes them together with the IP's statistics. A manual category is kept. `ENRICH_ENABLED=false` stops new lookups.
 
 ## Detection rules and LLM-assisted detection engineering
 
@@ -160,6 +173,7 @@ The `egress-guard` service applies the egress rules every time the stack starts,
 - It runs in the Docker host's network namespace (`network_mode: host`). On Linux that is the host itself; on Docker Desktop (macOS / Windows) it is the Docker VM, so the same setup works everywhere.
 - It detects whether dockerd uses the nf_tables or the legacy iptables backend and uses the same one.
 - It checks the rules every `EGRESS_CHECK_INTERVAL` seconds (default 30) and re-applies them if they were removed (e.g. by a firewall reload).
+- The `rules-updater` network (`hp-upd0`) may open outbound TCP 443 only; the `enricher` network (`hp-enr0`) outbound TCP 443 to public addresses plus DNS to `ENRICH_DNS`. After changing `ENRICH_DNS`, restart the guard: `docker compose up -d --force-recreate egress-guard enricher`.
 - **Fail closed**: `sensor`, `winsensor` and `admin` depend on `egress-guard` being healthy, so they do not start until the rules are in place.
 - It only has `NET_ADMIN` / `NET_RAW`, a read-only root filesystem and no published ports; it never receives attacker traffic.
 - Stopping the stack leaves the rules in place. To remove them manually: `sudo ./scripts/egress-firewall.sh remove` (on Docker Desktop, run it inside the VM as shown under Operational notes).
@@ -196,6 +210,7 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 | ReDoS | The fake shell's `grep` uses substring matching only; detection rules use RE2 (linear time) |
 | Prompt injection via attacker data (LLM loop) | MCP returns attacker data in `untrusted` envelopes, sanitised and truncated; the LLM only has read / test / propose tools (no shell, file or web access in the provided loop); LLM rules are validated and backtested and, by default, need human approval |
 | Abuse of the MCP / rule endpoints | 127.0.0.1 only, bearer token (MCP) or Basic auth + CSRF token + loopback Origin (rule forms), shared lockout after repeated failures, request size 256 KB |
+| Hostile whois / reverse DNS data | Looked up in the separate `enricher` container (egress limited to HTTPS to public addresses and DNS to fixed resolvers); bounded DNS / JSON parsing, field validation and length limits in both containers, escaped display, no automatic links; spoofed PTR names only count when forward-confirmed |
 | Spill-over from a compromised sensor to the admin UI | The admin container is on a separate network, not reachable from the sensors. Logs are mounted read-only; invalid JSON and oversized lines are discarded |
 
 ### Operational notes
@@ -236,6 +251,12 @@ scripts/validate_rules.py     rule validator (syntax, tests, sensitive data) use
 admin/hpadmin/contrib.py      rule export, redaction and embedded rule tests
 admin/hpadmin/officialset.py  active official rule set: bundle install, GitHub updates, diff, apply, rollback
 admin/hpadmin/updater.py      rules-updater container (fetches rules/ from GitHub)
+admin/hpadmin/enricher.py     enricher container (RDAP, reverse DNS, ASN, Tor exit lookups)
+admin/hpadmin/dnsclient.py    minimal DNS client used by the enricher
+admin/hpadmin/ipcat.py        lookup queue / results, IP categorisation
+admin/hpadmin/ipcategories.yml  source IP categories (search engines, scanners, clouds, ...)
+admin/hpadmin/ipviews.py      Networks / ASNs pages, category override, re-lookup
+admin/hpadmin/datadelete.py   delete the stored data of one IP or session, VACUUM
 rules/                        official detection rules (one YAML file per rule)
 docs/rule-guide.md            how to write rules
 .github/                      CI workflow, PR and issue templates

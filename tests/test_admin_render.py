@@ -29,12 +29,14 @@ def test_csv_formula_injection():
 
 # ------------------------------------------------------------ every page / navigation
 NAV_ORDER = ["/", "/web", "/sessions", "/win", "/rules", "/detections", "/cves", "/mcp-setup",
-             "/events", "/attacker", "/ips", "/iocs", "/settings"]
+             "/events", "/attacker", "/ips", "/networks", "/asns", "/iocs", "/settings"]
 PAGES = {"/": "/", "/web": "/web", "/sessions": "/sessions", "/sessions/aaaa000000000001": "/sessions",
          "/win": "/win", "/rules": "/rules", "/rules/new": "/rules", "/rules/updates": "/rules",
          "/detections": "/detections", "/cves": "/cves", "/mcp-setup": "/mcp-setup", "/events": "/events",
          "/events/1": "/events", "/attacker": "/attacker", "/attacker?ip=198.51.100.7&ssh=1": "/attacker",
-         "/ips": "/ips", "/iocs": "/iocs", "/settings": "/settings"}
+         "/ips": "/ips", "/iocs": "/iocs", "/settings": "/settings", "/networks": "/networks",
+         "/asns": "/asns", "/networks?cidr=198.51.100.0/24": "/networks", "/asns?asn=AS64500": "/asns",
+         "/events?xcat=scanner&cat=unknown": "/events", "/ips?xcat=search_engine": "/ips"}
 
 
 def test_all_pages_render_with_grouped_nav(tmp_path, monkeypatch):
@@ -58,6 +60,9 @@ def test_all_pages_render_with_grouped_nav(tmp_path, monkeypatch):
               ("2026-11-29T00:00:00.000Z", "ssh", "command", "198.51.100.7", "aaaa000000000001", "id",
                '{"command": "id"}'))
     c.execute("INSERT INTO sessions(session,src_ip,start,end) VALUES('aaaa000000000001','198.51.100.7','x','x')")
+    c.execute("INSERT INTO ip_stats(ip,first_seen,last_seen,commands) VALUES('198.51.100.7','2026-11-29T00:00:00Z','2026-11-29T00:00:00Z',1)")
+    c.execute("INSERT INTO ip_enrich(ip,fetched,errors,net_cidr,net_name,org,country,asn,as_name,ptr,ptr_verified,tor) "
+              "VALUES('198.51.100.7','2026-11-29T00:00:00Z','[]','198.51.100.0/24','TEST-NET-2','<b>Org</b>','JP',64500,'EXAMPLE-AS','x.example',1,0)")
     c.commit()
     c.close()
     auth = {"Authorization": "Basic " + base64.b64encode(f"admin:{pw}".encode()).decode()}
