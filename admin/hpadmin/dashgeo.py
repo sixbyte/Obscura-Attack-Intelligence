@@ -77,10 +77,10 @@ def countries(items: list[dict]) -> dict:
         c = by.get(cc)
         title = f"{shape.get('name', cc)} ({cc}): " + (f"{c['ips']} IPs, {c['events']} events" if c else "no activity")
         shapes.append({"cc": cc, "d": shape.get("d", ""), "level": c["level"] if c else 0, "title": title})
-    if mx > 1:
-        legend = [{"level": i, "from": math.ceil(mx ** ((i - 1) / (LEVELS - 1)) - 1e-9)} for i in range(1, LEVELS + 1)]
-    else:
-        legend = [{"level": LEVELS, "from": 1}]
+    first: dict = {}  # smallest IP count drawn in each colour (only colours that can occur)
+    for v in range(1, min(mx, 100000) + 1):
+        first.setdefault(level(v), v)
+    legend = [{"level": lv, "from": v} for lv, v in sorted(first.items())]
     return {"top": top[:12], "n": len(top), "unknown": unknown, "shapes": shapes, "legend": legend,
             "w": geo.get("w", 0), "h": geo.get("h", 0), "has_map": bool(shapes)}
 

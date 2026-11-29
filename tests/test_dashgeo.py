@@ -94,3 +94,13 @@ def test_period_filter(tmp_path, monkeypatch):
 def test_map_file_optional(monkeypatch):
     monkeypatch.setattr(dashgeo, "_MAP", {})
     assert dashgeo.countries([])["has_map"] is False
+
+
+def test_legend_has_distinct_steps(monkeypatch):
+    monkeypatch.setattr(dashgeo, "_MAP", FAKE_MAP)
+    items = [{"ip": f"x{i}", "n": 1, "cc": "US", "looked_up": True, "asn": None, "as_name": "", "cat": "unknown"}
+             for i in range(3)]
+    leg = dashgeo.countries(items)["legend"]
+    assert [x["from"] for x in leg] == sorted({x["from"] for x in leg}) and leg[0]["from"] == 1
+    items += [{"ip": "y", "n": 1, "cc": "JP", "looked_up": True, "asn": None, "as_name": "", "cat": "unknown"}]
+    assert len(dashgeo.countries(items * 400)["legend"]) == dashgeo.LEVELS
