@@ -8,7 +8,10 @@
 *.p12
 *.pfx
 ssh_host_*
+id_rsa*
+id_ed25519*
 admin_password
+mcp_token
 
 # --- captured data, logs, samples, databases ---
 data/
@@ -17,12 +20,22 @@ quarantine/
 *.jsonl
 *.jsonl.*
 *.log
+*.sqlite
+*.sqlite-*
 *.sqlite3
 *.sqlite3-*
 *.db
+*.db-*
 *.bin
+samples/
 *.pcap
 *.pcapng
+
+# --- demo / test output, downloaded raw data, screenshots ---
+demo/
+screenshots/
+*.geojson
+ne_*.zip
 
 # --- python / tooling ---
 __pycache__/
@@ -30,6 +43,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+.mypy_cache/
+.ruff_cache/
 .DS_Store
 
 # --- LLM loop output ---

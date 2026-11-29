@@ -1,0 +1,10 @@
+# keep build contexts free of caches and local data
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.DS_Store
+**/*.sqlite*
+**/*.db
+**/*.jsonl
+**/*.log
+**/.env
