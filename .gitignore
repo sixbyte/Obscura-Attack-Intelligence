@@ -32,8 +32,8 @@ samples/
 *.pcapng
 
 # --- demo / test output, downloaded raw data, screenshots ---
-demo/
-screenshots/
+/demo/
+/screenshots/
 *.geojson
 ne_*.zip
 

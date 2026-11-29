@@ -154,6 +154,38 @@ Schedule it with cron on Linux (`0 */6 * * * cd /path/to/repo && SINCE_HOURS=6 .
 
 `RULE_AUTO_APPROVE=false` (default): LLM rules wait for a person to approve them on the **Rules** page. `true`: a proposed rule is enabled immediately when it validates, matches at least one observed event and is not noisy; everything else still waits for review.
 
+## Screenshots
+
+Real data from a test sensor (attacker IPs, credentials and URLs are shown as captured).
+
+**Dashboard: totals and activity.** Pick a period (24 hours to 6 months, or a custom range). The tiles count events, web requests, SSH connections / commands, Windows-protocol connections and detections. The Activity chart stacks Web / SSH / SMB / LDAP / WinRM per hour, 6 hours or day; hover a bar for the numbers.
+
+![Dashboard: totals and activity](docs/screenshots/dashboard-activity.jpg)
+
+**Dashboard: where attacks come from.** A world map of source IPs per country (from the whois / RDAP lookups) with the top countries (each links to the filtered Source IP list), and the source breakdown: share of IPs and events per category (search engine, scanner, cloud, …) and the top hosting providers / ASNs.
+
+![Dashboard: countries and source breakdown](docs/screenshots/dashboard-sources.jpg)
+
+**Networks.** Source IPs grouped by registry network (ASNs work the same way per AS), with IPs, events, detections, SSH sessions, categories and the rules they hit. "Hide" removes known search engines, scanners or clouds so that real attackers stand out; click a network to see its IPs.
+
+![Networks](docs/screenshots/networks.jpg)
+
+**Web request analysis.** Filter HTTP/HTTPS requests by source IP, method, path, Host, User-Agent, Content-Type, attack tag, time or full text; the panels show the top paths, IPs and methods. *Timeline for this source* opens the attacker timeline for the IP.
+
+![Web request analysis](docs/screenshots/web-analysis.jpg)
+
+**SSH session.** The emulated terminal transcript of a session: what the attacker typed and what the fake shell answered (here a bot that probes the architecture, tries to download a binary and then writes it with `echo -e "\x.."`). Nothing is executed and downloads always fail. **Delete data** removes everything stored for the session.
+
+![SSH session](docs/screenshots/ssh-session.jpg)
+
+**Detection rules.** Official and local Sigma-style rules with level, service, ATT&CK tags, hits and last hit. Filter by status, CVE, service, level or source, enable / disable rules, review rules proposed by an LLM, and **Update official rules** to fetch the latest rule set from GitHub.
+
+![Detection rules](docs/screenshots/rules.jpg)
+
+**Source IPs.** Every source IP with its category, network / AS and counts per protocol; sort by total, last seen, SSH attempts or web requests, filter by country or category. The links on each row open its timeline (with whois details, manual category and data deletion), events and SSH sessions.
+
+![Source IPs](docs/screenshots/source-ips.jpg)
+
 ## Setup
 
 Requirements: Docker Engine 24+ and Docker Compose v2.

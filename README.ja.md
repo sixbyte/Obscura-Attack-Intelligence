@@ -154,6 +154,38 @@ Linux では cron（`0 */6 * * * cd /path/to/repo && SINCE_HOURS=6 ./scripts/llm
 
 `RULE_AUTO_APPROVE=false`（既定）: LLM のルールは **Rules** 画面で人が承認するまで待機します。`true`: 検証を通り、観測済みのイベントに 1 件以上一致し、noisy でないルールは提案と同時に有効になります。それ以外はレビュー待ちのままです。
 
+## 画面の解説
+
+テスト用センサーの実データです（攻撃元の IP、認証情報、URL は記録されたまま表示しています）。
+
+**Dashboard: 集計とアクティビティ** 表示期間（24 時間〜6 か月、またはカスタム）を選べます。タイルはイベント、Web リクエスト、SSH の接続 / コマンド、Windows 系プロトコルの接続、検知の件数です。Activity グラフは Web / SSH / SMB / LDAP / WinRM を 1 時間・6 時間・1 日単位で積み上げ表示し、棒にカーソルを合わせると件数が出ます。
+
+![Dashboard: 集計とアクティビティ](docs/screenshots/dashboard-activity.jpg)
+
+**Dashboard: 攻撃元** whois / RDAP の調査結果から、送信元 IP の国別の世界地図と上位の国（それぞれ絞り込んだ Source IP 一覧へのリンク）、攻撃元の内訳（検索エンジン・スキャナー・クラウドなどカテゴリ別の IP / イベントの割合と、上位のホスティング事業者 / AS）を表示します。
+
+![Dashboard: 国別と攻撃元の内訳](docs/screenshots/dashboard-sources.jpg)
+
+**Networks** 送信元 IP をレジストリのネットワークごとにまとめ（ASNs は AS ごと）、IP 数・イベント・検知・SSH セッション・カテゴリ・当たったルールを表示します。「Hide」で既知の検索エンジン・スキャナー・クラウドを除くと、本当の攻撃者が見つけやすくなります。ネットワークを押すとその IP の一覧に移ります。
+
+![Networks](docs/screenshots/networks.jpg)
+
+**Web request analysis** HTTP/HTTPS リクエストを送信元 IP・メソッド・パス・Host・User-Agent・Content-Type・攻撃タグ・期間・全文検索で絞り込み、上位のパス・IP・メソッドを表示します。*Timeline for this source* でその IP の攻撃タイムラインを開きます。
+
+![Web request analysis](docs/screenshots/web-analysis.jpg)
+
+**SSH セッション** 攻撃者が入力したコマンドと、偽のシェルの応答を端末風に表示します（この例は、アーキテクチャを調べ、バイナリのダウンロードを試み、`echo -e "\x.."` でバイナリを書き込むボット）。コマンドは実行されず、ダウンロードは必ず失敗します。**Delete data** でこのセッションのデータをすべて削除できます。
+
+![SSH セッション](docs/screenshots/ssh-session.jpg)
+
+**検知ルール** 公式ルールとローカルルール（Sigma 形式）を、レベル・サービス・ATT&CK タグ・ヒット数・最終ヒットとともに一覧します。状態・CVE・サービス・レベル・出所で絞り込み、有効 / 無効の切り替え、LLM が提案したルールの承認ができ、**Update official rules** で GitHub から最新の公式ルールを取得します。
+
+![検知ルール](docs/screenshots/rules.jpg)
+
+**Source IP** すべての送信元 IP を、カテゴリ・ネットワーク / AS・プロトコルごとの件数とともに表示します。合計・最終観測・SSH 試行・Web の件数で並べ替え、国やカテゴリで絞り込めます。各行のリンクから、タイムライン（whois 情報・カテゴリの手動設定・データ削除）、イベント、SSH セッションを開けます。
+
+![Source IP](docs/screenshots/source-ips.jpg)
+
 ## セットアップ
 
 前提: Docker Engine 24 以降と Docker Compose v2。
