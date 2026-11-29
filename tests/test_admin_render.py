@@ -28,8 +28,8 @@ def test_csv_formula_injection():
 
 
 # ------------------------------------------------------------ every page / navigation
-NAV_ORDER = ["/", "/web", "/sessions", "/win", "/rules", "/detections", "/cves", "/mcp-setup",
-             "/events", "/attacker", "/ips", "/networks", "/asns", "/iocs", "/settings"]
+NAV_ORDER = ["/", "/events", "/networks", "/web", "/sessions", "/win", "/rules", "/detections", "/cves", "/mcp-setup",
+             "/attacker", "/ips", "/asns", "/iocs", "/settings"]
 PAGES = {"/": "/", "/web": "/web", "/sessions": "/sessions", "/sessions/aaaa000000000001": "/sessions",
          "/win": "/win", "/rules": "/rules", "/rules/new": "/rules", "/rules/updates": "/rules",
          "/detections": "/detections", "/cves": "/cves", "/mcp-setup": "/mcp-setup", "/events": "/events",
@@ -83,9 +83,9 @@ def test_all_pages_render_with_grouped_nav(tmp_path, monkeypatch):
                 assert nav.count('<details class="dd"') == 3 and 'aria-label="Settings"' in nav and "<script" not in html
                 groups = re.findall(r'<summary class="(on)?">([^<]+)</summary>', nav)
                 assert [g[1] for g in groups] == ["Protocols", "Rules", "Analysis"], path
-                want = {"/web": "Protocols", "/sessions": "Protocols", "/win": "Protocols", "/rules": "Rules",
-                        "/detections": "Rules", "/cves": "Rules", "/mcp-setup": "Rules"}.get(
-                    active, "Analysis" if active not in ("/", "/settings") else None)
+                want = {"/sessions": "Protocols", "/win": "Protocols", "/rules": "Rules", "/detections": "Rules",
+                        "/cves": "Rules", "/mcp-setup": "Rules", "/attacker": "Analysis", "/ips": "Analysis",
+                        "/asns": "Analysis", "/iocs": "Analysis"}.get(active)  # top-level pages: no group
                 assert [g[1] for g in groups if g[0]] == ([want] if want else []), path
                 assert nav.count('aria-current="page"') == 1, path
         finally:

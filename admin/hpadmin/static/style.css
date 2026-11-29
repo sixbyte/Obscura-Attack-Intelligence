@@ -104,4 +104,6 @@ rect.hit{fill:transparent}
 .hide label{margin-left:6px;white-space:nowrap}
 ul.reasons{margin:4px 0 8px 18px;padding:0}
 nav .dd:last-of-type .menu{left:auto;right:0}
-@media (max-width:620px){header.top{gap:8px;padding:8px 10px}.brand{display:none}}
+@media (max-width:960px){.brand{display:none}}
+@media (max-width:720px){header.top{gap:8px;padding:8px 10px}nav{gap:0}nav a,.dd summary{padding:6px 7px}}
+@media (max-width:620px){nav{flex-wrap:wrap}}
