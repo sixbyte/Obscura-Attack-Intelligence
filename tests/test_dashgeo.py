@@ -43,7 +43,7 @@ def render(ctx):
     env.globals["categories"] = ipcat.classifier().categories
     src = open(os.path.join(os.path.dirname(__file__), "..", "admin", "hpadmin", "templates", "dashboard.html")).read()
     start = src.index('<div class="cols dashsrc">')
-    end = src.index('<section class="card">\n  <h3>Activity')
+    end = src.index('<section class="card">\n  <h3>Top source IPs')
     return env.from_string(src[start:end]).render(**ctx)
 
 
@@ -104,3 +104,10 @@ def test_legend_has_distinct_steps(monkeypatch):
     assert [x["from"] for x in leg] == sorted({x["from"] for x in leg}) and leg[0]["from"] == 1
     items += [{"ip": "y", "n": 1, "cc": "JP", "looked_up": True, "asn": None, "as_name": "", "cat": "unknown"}]
     assert len(dashgeo.countries(items * 400)["legend"]) == dashgeo.LEVELS
+
+
+def test_dashboard_panel_order():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "admin", "hpadmin", "templates", "dashboard.html")).read()
+    order = [src.index(x) for x in ('<div class="tiles">', "<h3>Activity", "<h3>Where attacks come from",
+                                    "<h3>Source breakdown", "<h3>Top source IPs")]
+    assert order == sorted(order)
