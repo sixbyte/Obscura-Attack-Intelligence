@@ -1,0 +1,23 @@
+title: ELF executable written in an SSH session
+id: 178cb522-a8a4-407b-a257-9c698af41d49
+status: stable
+description: >
+  A file whose content starts with the ELF magic bytes was created or extended in the emulated shell -
+  an attacker dropped a Linux binary (downloaded, echo/printf-assembled, or uploaded). The sample is kept
+  in quarantine; look up its hash in the event.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: ssh, category: shell_file_created}
+detection:
+  elf:
+    preview|startswith: "\x7fELF"
+  condition: elf
+falsepositives:
+  - none expected on a honeypot
+level: high
+tags: [attack.command_and_control, attack.t1105, attack.persistence]
+tests:
+  match:
+    - {proto: ssh, event: shell_file_created, path: /tmp/amd64, preview: "\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0>\0"}
+  nomatch:
+    - {proto: ssh, event: shell_file_created, path: /tmp/run.sh, preview: "#!/bin/sh\nuname -a\n"}

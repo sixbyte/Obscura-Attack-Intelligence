@@ -1,0 +1,23 @@
+title: Unauthenticated WS-Management Identify request
+id: 5e81326d-924d-4d2f-83b1-6a4646a38858
+status: stable
+description: >
+  An unauthenticated WS-Man Identify request to the WinRM port. Scanners and tools (nmap, Metasploit,
+  evil-winrm) send it to confirm WinRM and read the product version before brute-forcing or relaying
+  credentials.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: winrm, category: identify}
+detection:
+  sel:
+    proto: winrm
+  condition: sel
+falsepositives:
+  - administrators testing WinRM reachability
+level: low
+tags: [attack.discovery, attack.t1046, attack.reconnaissance, attack.t1595]
+tests:
+  match:
+    - {proto: winrm, event: identify, method: POST, path: /wsman, headers: [[WSMANIDENTIFY, unauthenticated]]}
+  nomatch:
+    - {proto: winrm, event: http_request, method: GET, path: /}

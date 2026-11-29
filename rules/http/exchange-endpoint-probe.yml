@@ -1,0 +1,25 @@
+title: Microsoft Exchange endpoint probe
+id: 82c80630-ada7-405a-9cba-e407d4de2606
+status: stable
+description: >
+  Requests for Exchange-specific endpoints (Autodiscover, EWS, OWA, ECP, MAPI). Scanners use them to find
+  Exchange servers for ProxyLogon/ProxyShell/ProxyNotShell-style exploitation and password spraying.
+  Reconnaissance only - no CVE is asserted.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: http, category: request}
+detection:
+  sel:
+    path_decoded|re: '^/(autodiscover/autodiscover\.(xml|json)|ews/exchange\.asmx|ews/|owa/auth/|ecp/|mapi/nspi)'
+  condition: sel
+falsepositives:
+  - none expected on a honeypot
+level: low
+tags: [attack.reconnaissance, attack.t1595.002]
+tests:
+  match:
+    - {proto: http, event: request, method: GET, path: /autodiscover/autodiscover.xml}
+    - {proto: http, event: request, method: GET, path: /ews/exchange.asmx}
+    - {proto: http, event: request, method: GET, path: /owa/auth/logon.aspx}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /news/autodiscover.html}

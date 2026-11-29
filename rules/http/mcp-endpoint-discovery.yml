@@ -1,0 +1,24 @@
+title: Model Context Protocol (MCP) server endpoint discovery
+id: 1ebb580e-f83d-483e-b086-e8e517cb3afa
+status: stable
+description: >
+  Requests for the conventional endpoints of MCP servers (/mcp, /api/mcp, /sse, /mcp/sse). Scanners look
+  for MCP servers exposed without authentication, whose tools could be called by anyone.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: http, category: request}
+detection:
+  sel:
+    path_decoded|re: '^/(api/|v1/)?(mcp|sse|mcp/sse|mcp/messages)/?$'
+  condition: sel
+falsepositives:
+  - none expected on a honeypot
+level: low
+tags: [attack.reconnaissance, attack.t1595.002]
+tests:
+  match:
+    - {proto: http, event: request, method: GET, path: /mcp}
+    - {proto: http, event: request, method: GET, path: /api/mcp}
+    - {proto: http, event: request, method: GET, path: /sse, headers: [[Accept, text/event-stream]]}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /docs/mcp-guide.html}

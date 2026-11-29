@@ -1,0 +1,25 @@
+title: Exposed Vite development server probe
+id: 6baa7a7b-7758-4ee8-8cd3-3ab80fbf838c
+status: stable
+description: >
+  Requests for Vite dev-server-only paths (/@id/__vite-browser-external, /@vite/env). Scanners use them to
+  fingerprint dev servers left reachable from the internet before trying the Vite @fs file-read flaws.
+references:
+  - https://nvd.nist.gov/vuln/detail/CVE-2025-30208
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: http, category: request}
+detection:
+  sel:
+    path_decoded|startswith: ['/@id/__vite-browser-external', '/@vite/env']
+  condition: sel
+falsepositives:
+  - none expected on a honeypot
+level: medium
+tags: [attack.reconnaissance, attack.t1595.002]
+tests:
+  match:
+    - {proto: http, event: request, method: GET, path: '/@id/__vite-browser-external:path'}
+    - {proto: http, event: request, method: GET, path: '/@vite/env'}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /assets/vite.svg}

@@ -1,0 +1,27 @@
+title: Binary written in chunks with echo/printf hex escapes
+id: e5c4442e-903d-408b-9a87-2463b4cf7589
+status: stable
+description: >
+  echo -e / printf commands carrying long runs of \xNN escapes redirected into a file. Bots use this
+  fallback when wget/curl cannot fetch their payload: the binary is rebuilt on the host chunk by chunk
+  (echo -e -n "\x7f\x45\x4c\x46..." >> /tmp/<name>) and then executed.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: ssh, category: command}
+detection:
+  hex_payload:
+    command|re: '\b(echo|printf)\b[^\n]{0,40}(\\x[0-9a-f]{2}){16,}'
+  redirect:
+    command|re: '>>?\s*[^\s;|&]+'
+  condition: hex_payload and redirect
+falsepositives:
+  - none expected on a honeypot
+level: high
+tags: [attack.command_and_control, attack.t1105, attack.defense_evasion, attack.t1027]
+tests:
+  match:
+    - {proto: ssh, event: command, command: 'echo -e -n "\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00" >> /tmp/amd64'}
+    - {proto: ssh, event: command, command: "printf '\\x7f\\x45\\x4c\\x46\\x01\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00' > .x"}
+  nomatch:
+    - {proto: ssh, event: command, command: 'echo -e "\x1b[31mred\x1b[0m"'}
+    - {proto: ssh, event: command, command: 'echo -e -n "\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00"'}

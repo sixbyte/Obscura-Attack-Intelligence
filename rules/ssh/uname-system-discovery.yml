@@ -1,0 +1,25 @@
+title: System architecture discovery with uname
+id: 5fa1a74a-270f-4b2d-a04d-5dc87b997d74
+status: stable
+description: >
+  A command that is only uname with options (uname -s -m, uname -m, uname -a). Bot installers run it
+  first to pick the payload build for the CPU architecture. Low on its own; useful context for the
+  download that usually follows.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: ssh, category: command}
+detection:
+  sel:
+    command|re: '^\s*uname(\s+-[a-z]+)+\s*$'
+  condition: sel
+falsepositives:
+  - interactive users checking the system
+level: low
+tags: [attack.discovery, attack.t1082]
+tests:
+  match:
+    - {proto: ssh, event: command, command: 'uname -s -m'}
+    - {proto: ssh, event: command, command: 'uname -m'}
+  nomatch:
+    - {proto: ssh, event: command, command: 'uname'}
+    - {proto: ssh, event: command, command: 'uname -a; cat /proc/cpuinfo'}

@@ -1,0 +1,26 @@
+title: Open proxy probe (CONNECT or absolute-URI request)
+id: 2c759b51-35f9-4295-b3de-74135b2cbff5
+status: stable
+description: >
+  CONNECT requests or requests whose target is an absolute URI (GET http://example.com/ HTTP/1.1).
+  A web server is never asked this way by browsers; scanners send it to find open forward proxies they
+  can relay traffic or abuse through, usually towards an IP-echo or "proxy judge" page.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: http, category: request}
+detection:
+  connect:
+    method: CONNECT
+  absolute_uri:
+    target|re: '^(https?|ftp)://'
+  condition: connect or absolute_uri
+falsepositives:
+  - none expected on a honeypot (it is not a proxy)
+level: low
+tags: [attack.reconnaissance, attack.t1595, attack.command_and_control, attack.t1090]
+tests:
+  match:
+    - {proto: http, event: request, method: CONNECT, target: 'proxy-check.example:443'}
+    - {proto: http, event: request, method: GET, target: 'http://proxy-judge.example/azenv.php', path: 'http://proxy-judge.example/azenv.php'}
+  nomatch:
+    - {proto: http, event: request, method: GET, target: '/redirect?to=http://example.com/', path: /redirect, query: 'to=http://example.com/'}

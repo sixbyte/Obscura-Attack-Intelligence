@@ -1,0 +1,36 @@
+title: SSL VPN / edge gateway login portal probe
+id: 6fe3a949-dad6-451e-920c-dacc348e82ae
+status: stable
+description: >
+  Requests for the login pages of common SSL VPN and edge gateways (Cisco ASA/AnyConnect, FortiGate,
+  Ivanti/Pulse Connect Secure, Palo Alto GlobalProtect, Citrix NetScaler). Scanners map these appliances
+  to target them with their frequent pre-authentication vulnerabilities.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: http, category: request}
+detection:
+  cisco:
+    # path_decoded turns '+' into a space, so match the raw path as well
+    - path|re: '^/(\+|%2b)csco[el](\+|%2b)/'
+    - path_decoded|re: '^/[ +]csco[el][ +]/'
+  portals:
+    path_decoded|startswith:
+      - /remote/login
+      - /dana-na/
+      - /global-protect/login.esp
+      - /ssl-vpn/
+      - /vpn/index.html
+      - /logon/logonpoint/
+  condition: cisco or portals
+falsepositives:
+  - none expected on a honeypot
+level: low
+tags: [attack.reconnaissance, attack.t1595.002]
+tests:
+  match:
+    - {proto: http, event: request, method: GET, path: /+CSCOE+/logon.html}
+    - {proto: http, event: request, method: GET, path: /remote/login, query: lang=en}
+    - {proto: http, event: request, method: GET, path: /global-protect/login.esp}
+  nomatch:
+    - {proto: http, event: request, method: GET, path: /login.html}
+    - {proto: http, event: request, method: GET, path: /admin/remote/loginhelp.html}

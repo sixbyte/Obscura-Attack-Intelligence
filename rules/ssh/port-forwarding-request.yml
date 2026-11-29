@@ -1,0 +1,24 @@
+title: SSH port forwarding request (tunnel / proxy abuse)
+id: 235daff0-f432-4d2f-9e61-d6754ccdae78
+status: stable
+description: >
+  A client asked the server to open a direct-tcpip or streamlocal channel, or to listen for a remote
+  forward. Bots that log in with weak credentials use SSH servers as free proxies to relay traffic,
+  often testing connectivity to a large public website first. The honeypot never opens the connection.
+author: obscura
+date: 2026-11-29
+logsource: {product: obscura, service: ssh, category: forward_request}
+detection:
+  sel:
+    kind: [direct-tcpip, tcpip-forward, direct-streamlocal]
+  condition: sel
+falsepositives:
+  - none expected on a honeypot
+level: medium
+tags: [attack.command_and_control, attack.t1090, attack.t1572]
+tests:
+  match:
+    - {proto: ssh, event: forward_request, kind: direct-tcpip, dest_host: 203.0.113.10, dest_port: 443}
+    - {proto: ssh, event: forward_request, kind: tcpip-forward, listen_host: 0.0.0.0, listen_port: 8080}
+  nomatch:
+    - {proto: ssh, event: subsystem_request, subsystem: sftp}
