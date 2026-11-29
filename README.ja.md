@@ -14,6 +14,40 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 
 ほかの画面と解説: [画面の解説](#画面の解説)
 
+## クイックスタート
+
+**前提条件**
+- Linux ホスト（VPS やサーバー）に、Docker Engine 24 以降と Docker Compose v2 プラグイン（`docker compose`）、`git`、`openssl`。`egress-guard` サービスが `DOCKER-USER` チェーンにルールを追加するため、Docker が iptables を管理している（既定）必要があります。Docker Desktop（macOS / Windows）は試用には使えますが、送信元 IP がすべて Docker ゲートウェイとして記録されます。
+- センサー用に空いているホストポート（既定値。`.env` で変更可）: 80、443、22（本物の sshd を先に別のポートへ移すか、`SSH_PORT` を変更）、SMB / LDAP / WinRM 用の 445、389、636、5985、5986。
+- ディスク: 生ログと検体で約 1 GB（センサーごとにログ 50 MB × 6 ファイル、検体 200 MB）に加えて管理画面の DB（通信量に応じて増加。既定の保持期間は 30 日）。
+
+**ビルド済みイメージからインストール**（おすすめ。[詳細](#ビルド済みイメージからのインストールghcr)）
+
+```bash
+git clone https://github.com/sixbyte/Obscura-Attack-Intelligence.git obscura && cd obscura
+./scripts/install.sh                     # 最新のイメージ。または ./scripts/install.sh --version X.Y.Z
+```
+
+`.env` を作成し（`ADMIN_PASSWORD` を生成）、イメージを取得して起動し、`egress-guard` がファイアウォールのルールを適用するのを待ってから `./scripts/verify-egress.sh` を実行します。`.env`（ポート、`BIND_ADDR`）を確認し、変更したらもう一度実行してください。
+
+**ソースからビルドする場合**（[詳細](#セットアップ)）
+
+```bash
+cp .env.example .env && vi .env          # ポート、ADMIN_PASSWORD など
+docker compose up -d --build
+./scripts/verify-egress.sh               # センサーがインターネットに出られないことを確認
+```
+
+**管理画面を開く** ホストの `127.0.0.1:8088` でのみ待ち受けます。手元の PC から:
+
+```bash
+ssh -L 8088:127.0.0.1:8088 <ユーザー>@<ホスト>   # その後 http://127.0.0.1:8088/ を開く
+```
+
+`ADMIN_USER`（既定 `admin`）と `.env` の `ADMIN_PASSWORD` でログインします。接続元 IP を制限してネットワークに公開する方法は[管理画面をネットワークに公開する](#管理画面をネットワークに公開する任意)を参照してください。
+
+**更新** イメージの場合は `git pull && ./scripts/install.sh --version <新しい版>`（最新なら `--version` なし）、ソースの場合は `git pull && docker compose up -d --build`。データは Docker のボリュームに残ります。
+
 > 製品名は管理画面にのみ表示され、攻撃者に見える応答（バナー・ヘッダー・証明書）には一切含まれません。
 
 | 構成要素 | 役割 |

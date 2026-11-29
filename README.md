@@ -14,6 +14,40 @@ A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM
 
 More screens with explanations: [Screenshots](#screenshots).
 
+## Quick start
+
+**Requirements**
+- A Linux host (VPS or server) with Docker Engine 24+ and the Docker Compose v2 plugin (`docker compose`), `git` and `openssl`. Docker must manage iptables (default), because the `egress-guard` service adds its rules to the `DOCKER-USER` chain. Docker Desktop (macOS / Windows) works for testing, but every source IP then appears as the Docker gateway.
+- Free host ports for the sensors (defaults, configurable in `.env`): 80, 443 and 22 (move the real sshd to another port first, or change `SSH_PORT`), and 445, 389, 636, 5985, 5986 for SMB / LDAP / WinRM.
+- Disk: about 1 GB for raw logs and samples (50 MB × 6 log files and 200 MB of samples per sensor) plus the admin database (grows with traffic; retention 30 days by default).
+
+**Install from the pre-built images** (recommended; [details](#installation-from-pre-built-images-ghcr))
+
+```bash
+git clone https://github.com/sixbyte/Obscura-Attack-Intelligence.git obscura && cd obscura
+./scripts/install.sh                     # latest images, or: ./scripts/install.sh --version X.Y.Z
+```
+
+It creates `.env` (with a generated `ADMIN_PASSWORD`), pulls and starts the containers, waits until `egress-guard` has applied the firewall rules and runs `./scripts/verify-egress.sh`. Review `.env` (ports, `BIND_ADDR`) and run it again after changes.
+
+**Or build from source** ([details](#setup))
+
+```bash
+cp .env.example .env && vi .env          # ports, ADMIN_PASSWORD, ...
+docker compose up -d --build
+./scripts/verify-egress.sh               # the sensors must not reach the internet
+```
+
+**Open the admin UI.** It listens on `127.0.0.1:8088` of the host only. From your PC:
+
+```bash
+ssh -L 8088:127.0.0.1:8088 <user>@<host>   # then open http://127.0.0.1:8088/
+```
+
+Log in as `ADMIN_USER` (default `admin`) with `ADMIN_PASSWORD` from `.env`. To publish the UI on the network with a source-IP allowlist, see [Admin UI on the network](#admin-ui-on-the-network-optional).
+
+**Update**: images - `git pull && ./scripts/install.sh --version <new>` (or without `--version` for latest); source - `git pull && docker compose up -d --build`. Data stays in the Docker volumes.
+
 > The product name appears only in the admin UI. It is never included in anything an attacker can see (banners, headers, certificates).
 
 | Component | Role |
