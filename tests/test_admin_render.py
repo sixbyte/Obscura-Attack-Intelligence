@@ -80,7 +80,14 @@ def test_all_pages_render_with_grouped_nav(tmp_path, monkeypatch):
                 assert hrefs == NAV_ORDER, path
                 on = re.findall(r'<a href="([^"]+)" class="[^"]*\bon\b', nav)
                 assert on == [active], (path, on)
-                assert nav.count('class="ngroup"') == 4 and 'aria-label="Settings"' in nav and "<script" not in html
+                assert nav.count('<details class="dd"') == 3 and 'aria-label="Settings"' in nav and "<script" not in html
+                groups = re.findall(r'<summary class="(on)?">([^<]+)</summary>', nav)
+                assert [g[1] for g in groups] == ["Protocols", "Rules", "Analysis"], path
+                want = {"/web": "Protocols", "/sessions": "Protocols", "/win": "Protocols", "/rules": "Rules",
+                        "/detections": "Rules", "/cves": "Rules", "/mcp-setup": "Rules"}.get(
+                    active, "Analysis" if active not in ("/", "/settings") else None)
+                assert [g[1] for g in groups if g[0]] == ([want] if want else []), path
+                assert nav.count('aria-current="page"') == 1, path
         finally:
             await client.close()
     asyncio.run(main())
