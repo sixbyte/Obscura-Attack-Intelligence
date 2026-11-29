@@ -4,6 +4,16 @@
 
 HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポットと、攻撃を分析する管理画面です。Linux 上の Docker で動作する、低〜中インタラクション型のハニーポットです。
 
+<table>
+  <tr>
+    <td width="33%"><a href="docs/screenshots/dashboard-activity.jpg"><img src="docs/screenshots/dashboard-activity.jpg" width="300" alt="Dashboard: 集計とプロトコル別のアクティビティ"></a><br><sub>Dashboard: 集計とプロトコル別のアクティビティ</sub></td>
+    <td width="33%"><a href="docs/screenshots/dashboard-sources.jpg"><img src="docs/screenshots/dashboard-sources.jpg" width="300" alt="Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）"></a><br><sub>Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）</sub></td>
+    <td width="33%"><a href="docs/screenshots/ssh-session.jpg"><img src="docs/screenshots/ssh-session.jpg" width="300" alt="SSH セッション: 擬似シェルでの攻撃者のコマンド"></a><br><sub>SSH セッション: 擬似シェルでの攻撃者のコマンド</sub></td>
+  </tr>
+</table>
+
+ほかの画面と解説: [画面の解説](#画面の解説)
+
 > 製品名は管理画面にのみ表示され、攻撃者に見える応答（バナー・ヘッダー・証明書）には一切含まれません。
 
 | 構成要素 | 役割 |

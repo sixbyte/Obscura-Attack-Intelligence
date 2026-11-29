@@ -4,6 +4,16 @@
 
 A honeypot that observes attacks against HTTP / HTTPS / SSH / SMB / LDAP / WinRM, plus an admin UI for analysing them. It is a low-to-medium interaction honeypot that runs with Docker on Linux.
 
+<table>
+  <tr>
+    <td width="33%"><a href="docs/screenshots/dashboard-activity.jpg"><img src="docs/screenshots/dashboard-activity.jpg" width="300" alt="Dashboard: totals and activity by protocol"></a><br><sub>Dashboard: totals and activity by protocol</sub></td>
+    <td width="33%"><a href="docs/screenshots/dashboard-sources.jpg"><img src="docs/screenshots/dashboard-sources.jpg" width="300" alt="Dashboard: source countries and breakdown (search engines, scanners, clouds)"></a><br><sub>Dashboard: source countries and breakdown (search engines, scanners, clouds)</sub></td>
+    <td width="33%"><a href="docs/screenshots/ssh-session.jpg"><img src="docs/screenshots/ssh-session.jpg" width="300" alt="SSH session: the attacker's commands in the emulated shell"></a><br><sub>SSH session: the attacker's commands in the emulated shell</sub></td>
+  </tr>
+</table>
+
+More screens with explanations: [Screenshots](#screenshots).
+
 > The product name appears only in the admin UI. It is never included in anything an attacker can see (banners, headers, certificates).
 
 | Component | Role |
