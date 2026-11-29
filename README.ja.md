@@ -6,9 +6,14 @@ HTTP / HTTPS / SSH / SMB / LDAP / WinRM への攻撃を観測するハニーポ�
 
 <table>
   <tr>
-    <td width="33%"><a href="docs/screenshots/dashboard-activity.jpg"><img src="docs/screenshots/dashboard-activity.jpg" width="300" alt="Dashboard: 集計とプロトコル別のアクティビティ"></a><br><sub>Dashboard: 集計とプロトコル別のアクティビティ</sub></td>
-    <td width="33%"><a href="docs/screenshots/dashboard-sources.jpg"><img src="docs/screenshots/dashboard-sources.jpg" width="300" alt="Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）"></a><br><sub>Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）</sub></td>
-    <td width="33%"><a href="docs/screenshots/ssh-session.jpg"><img src="docs/screenshots/ssh-session.jpg" width="300" alt="SSH セッション: 擬似シェルでの攻撃者のコマンド"></a><br><sub>SSH セッション: 擬似シェルでの攻撃者のコマンド</sub></td>
+    <td width="33%" valign="top"><a href="docs/screenshots/dashboard-activity.jpg"><img src="docs/screenshots/thumbs/dashboard-activity.jpg" width="300" height="149" alt="Dashboard: 集計とプロトコル別のアクティビティ"></a></td>
+    <td width="33%" valign="top"><a href="docs/screenshots/dashboard-sources.jpg"><img src="docs/screenshots/thumbs/dashboard-sources.jpg" width="300" height="149" alt="Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）"></a></td>
+    <td width="33%" valign="top"><a href="docs/screenshots/ssh-session.jpg"><img src="docs/screenshots/thumbs/ssh-session.jpg" width="300" height="149" alt="SSH セッション: 擬似シェルでの攻撃者のコマンド"></a></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><sub>Dashboard: 集計とプロトコル別のアクティビティ</sub></td>
+    <td width="33%" valign="top"><sub>Dashboard: 攻撃元の国と内訳（検索エンジン・スキャナー・クラウド）</sub></td>
+    <td width="33%" valign="top"><sub>SSH セッション: 擬似シェルでの攻撃者のコマンド</sub></td>
   </tr>
 </table>
 
