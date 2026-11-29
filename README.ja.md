@@ -46,7 +46,7 @@ ssh -L 8088:127.0.0.1:8088 <ユーザー>@<ホスト>   # その後 http://127.0
 
 `ADMIN_USER`（既定 `admin`）と `.env` の `ADMIN_PASSWORD` でログインします。接続元 IP を制限してネットワークに公開する方法は[管理画面をネットワークに公開する](#管理画面をネットワークに公開する任意)を参照してください。
 
-**更新** イメージの場合は `git pull && ./scripts/install.sh --version <新しい版>`（最新なら `--version` なし）、ソースの場合は `git pull && docker compose up -d --build`。データは Docker のボリュームに残ります。
+**更新** イメージの場合は `./scripts/install.sh --version <新しい版>`（最新なら `--version` なし。スクリプトがリポジトリも更新します）、ソースの場合は `git pull && docker compose up -d --build`。データは Docker のボリュームに残ります。
 
 > 製品名は管理画面にのみ表示され、攻撃者に見える応答（バナー・ヘッダー・証明書）には一切含まれません。
 

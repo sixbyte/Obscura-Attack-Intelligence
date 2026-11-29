@@ -46,7 +46,7 @@ ssh -L 8088:127.0.0.1:8088 <user>@<host>   # then open http://127.0.0.1:8088/
 
 Log in as `ADMIN_USER` (default `admin`) with `ADMIN_PASSWORD` from `.env`. To publish the UI on the network with a source-IP allowlist, see [Admin UI on the network](#admin-ui-on-the-network-optional).
 
-**Update**: images - `git pull && ./scripts/install.sh --version <new>` (or without `--version` for latest); source - `git pull && docker compose up -d --build`. Data stays in the Docker volumes.
+**Update**: images - `./scripts/install.sh --version <new>` (or without `--version` for latest; the script fetches the repository itself); source - `git pull && docker compose up -d --build`. Data stays in the Docker volumes.
 
 > The product name appears only in the admin UI. It is never included in anything an attacker can see (banners, headers, certificates).
 
