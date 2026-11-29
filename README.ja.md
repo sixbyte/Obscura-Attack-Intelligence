@@ -210,7 +210,7 @@ docker compose pull && docker compose up -d
 本物の sshd が 22 番を使っている場合は、**先に本物の sshd を別のポートへ移し、そのポートでログインできることを確認してから** `SSH_PORT=22` にしてください。
 
 ### 管理画面へのアクセス
-管理画面はホストの `127.0.0.1:${ADMIN_PORT}` にのみ公開されます。リモートから見る場合は SSH トンネルを使ってください。
+既定では、管理画面はホストの `127.0.0.1:${ADMIN_PORT}` にのみ公開されます。リモートから見る場合は SSH トンネルを使ってください。
 
 ```bash
 ssh -L 8088:127.0.0.1:8088 <本物のsshdのユーザー>@<サーバー> -p <本物のsshdのポート>
@@ -219,6 +219,25 @@ ssh -L 8088:127.0.0.1:8088 <本物のsshdのユーザー>@<サーバー> -p <本
 
 `ADMIN_PASSWORD` が空の場合は初回起動時に生成され、`docker compose logs admin` に表示されます（`admin-data` ボリュームにも保存されます）。
 
+### 管理画面をネットワークに公開する（任意）
+既定では管理画面は `127.0.0.1` にだけ公開されます（`ADMIN_BIND=127.0.0.1`）。いちばん安全なのは SSH トンネル経由での利用です。ネットワークに公開する場合:
+
+1. `.env` で `ADMIN_BIND=0.0.0.0`（または特定のインターフェイスのアドレス）にし、`ADMIN_ALLOWED_HOSTS` にブラウザで指定する名前 / IP を書きます（例: `ADMIN_ALLOWED_HOSTS=admin.example.com,203.0.113.5`）。それ以外の Host ヘッダーは 421 で拒否されるので（DNS リバインディング対策）、この設定がないとネットワークからは入れません。
+2. 接続元を制限します。`.env` の `ADMIN_ALLOW_CIDRS=198.51.100.10/32,2001:db8::/48`、または **Settings → Admin UI access**（1 行に 1 つの IP / CIDR）。毎回のリクエストでパスワードより先に確認し、許可外は 403 です。ループバックは常に許可、2 つのリストは合算され、両方空なら接続元の制限はありません。画面には自分の接続元アドレスが表示され、自分が締め出されるリストは保存できません。
+3. `docker compose up -d`（新規導入なら `./scripts/install.sh --admin-bind 0.0.0.0`。既存の `ADMIN_BIND` を黙って変えることはありません）。
+4. TLS を前段に置いてください。平文 HTTP の Basic 認証ではパスワードが暗号化されずに送られ、その場合は画面に警告が出ます。同じホストで Caddy を使う例（`ADMIN_BIND=127.0.0.1` のままにして Caddy だけを公開）:
+
+   ```
+   admin.example.com {
+       reverse_proxy 127.0.0.1:8088
+   }
+   ```
+   プロキシを置く場合は `ADMIN_ALLOWED_HOSTS=admin.example.com` とし、許可リストで本当の接続元を判定できるように、プロキシの接続元アドレス（Settings の「Your address」に表示。通常は `172.31.251.1` などの Docker ゲートウェイ）を `ADMIN_TRUSTED_PROXIES` に設定します。`X-Forwarded-For` は、接続元が信頼済みプロキシのときしか使いません。
+
+- **接続元アドレス**: 許可リストは TCP の接続元アドレスで判定します。Linux では他のホストからの接続は本当のアドレスのままですが、ホスト自身からの接続と Docker Desktop ではすべて Docker ゲートウェイからに見えます。その場合は Settings に警告が出るので、ホストのファイアウォールで制限してください。例: `iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport 8088 ! -s 198.51.100.10 -j DROP`（公開ポートについては Docker が ufw を迂回します）。
+- **ログイン失敗**は接続元アドレスごとに制限します（5 分で 10 回、全体の上限もあり）。
+- **締め出されたら**: `docker compose exec admin python -m hpadmin.cli reset-allowlist` で Settings のリストを消すか、`.env` の `ADMIN_ALLOW_CIDRS` に自分のアドレスを入れて `docker compose up -d admin`。`ADMIN_BIND=127.0.0.1` に戻せば SSH トンネルで必ず入れます。
+
 ## セキュリティ設計
 
 | 脅威 | 対策 |
@@ -226,7 +245,7 @@ ssh -L 8088:127.0.0.1:8088 <本物のsshdのユーザー>@<サーバー> -p <本
 | ハニーポット経由のホスト侵害 | コマンドはすべて Python 上のエミュレーション。実行系 API（subprocess / eval / exec / 外向きソケット）は使わない。仮想 FS はメモリ上のみ |
 | コンテナ脱出・権限昇格 | 非 root ユーザー（UID 10001/10002）、`read_only` ルート FS、`cap_drop: ALL`、`no-new-privileges`、Docker 既定の seccomp、`/tmp` は `noexec,nosuid,nodev`、`pids_limit`・メモリ・CPU 制限、コアダンプ無効、実行イメージから pip/apt を削除 |
 | 踏み台化（外部への攻撃・C2 通信） | センサー用ネットワークは NAT（マスカレード）とコンテナ間通信を無効化し、DNS も無効。さらに `egress-guard` がホストのファイアウォールで新規の外向き通信を破棄（応答は許可）し、ルールが入るまでセンサーを起動しない |
-| 管理画面への外部からのアクセス | 127.0.0.1 にのみ公開。Host ヘッダーがループバック名以外なら拒否（DNS リバインディング対策）、Basic 認証（定数時間比較・連続失敗でロック） |
+| 管理画面への外部からのアクセス | 既定は 127.0.0.1 にのみ公開。Host ヘッダーはループバック名か `ADMIN_ALLOWED_HOSTS` のものだけ許可（DNS リバインディング対策）。認証より前に接続元 IP の許可リストを確認（ループバックは常に許可、自分を締め出す設定は拒否、X-Forwarded-For は信頼済みプロキシからのみ）。Basic 認証（定数時間比較・接続元ごとの失敗回数制限）。ネットワーク越しの平文 HTTP では警告を表示 |
 | 管理画面での XSS など | Jinja2 の自動エスケープ、制御文字・双方向制御文字・ゼロ幅文字を可視化（例 `‮`）、攻撃者データをリンクや属性 URL に使わない、JavaScript を一切使わず CSP でスクリプトを禁止、`X-Frame-Options: DENY`。状態を変える操作（ルール管理）は、同一オリジン（`Sec-Fetch-Site`、管理画面自身のループバック host:port と一致する Origin/Referer）と CSRF トークンを必須にした POST フォームのみ |
 | CSV インジェクション | `=` `+` `-` `@` で始まるセルの先頭に `'` を付与 |
 | ディスク枯渇・DoS | ログのローテーション（既定 50MB × 6 世代）、各フィールド長の上限、HTTP ヘッダー 32KB・ボディ 1MB の上限、接続タイムアウト、同時接続数（全体/IP ごと）の制限、SSH のセッション時間・アイドル・コマンド数の上限、仮想 FS は 1 セッション 4MB、検体保存は合計 200MB まで、管理 DB は最大イベント数を超えたら古いものから削除 |
@@ -277,6 +296,8 @@ admin/hpadmin/dnsclient.py    enricher が使う最小限の DNS クライアン
 admin/hpadmin/ipcat.py        調査キュー / 結果の取り込み、IP の分類
 admin/hpadmin/ipcategories.yml  送信元 IP のカテゴリ定義（検索エンジン・スキャナー・クラウドなど）
 admin/hpadmin/ipviews.py      Networks / ASNs 画面、カテゴリの手動設定、再取得
+admin/hpadmin/access.py       管理画面の公開制御（許可ホスト名・接続元 IP の許可リスト・ログイン失敗の制限）
+admin/hpadmin/cli.py          保守用コマンド（reset-allowlist）
 admin/hpadmin/datadelete.py   IP / セッション単位のデータ削除、VACUUM
 admin/hpadmin/dashgeo.py      Dashboard の世界地図と攻撃元の内訳
 admin/hpadmin/worldmap.json   地図の国境データ（Natural Earth 1:110m、パブリックドメイン）

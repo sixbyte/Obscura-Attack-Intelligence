@@ -31,6 +31,7 @@ class RuleViews:
         self.db_path = store.db_path
         self.mcp_info = mcp_info
         self.admin_user = "admin"
+        self.access = None  # set by build_app
 
     def q(self, sql, args=()):
         return self.rw.execute(sql, args).fetchall()
@@ -58,6 +59,7 @@ class RuleViews:
             web.post("/settings", self.settings_post),
             web.post("/settings/purge", self.settings_purge),
             web.post("/settings/vacuum", self.settings_vacuum),
+            web.post("/settings/access", self.settings_access),
             web.post("/settings/delete", self.delete_confirm),
             web.post("/settings/delete/run", self.delete_run),
         ]
@@ -302,7 +304,23 @@ def contrib_pr_link(x: dict) -> dict:
 
 
 # --------------------------------------------------------------- settings
-async def _settings_page(self, request: web.Request, errors: list | None = None, saved: bool = False):
+def _access_info(self, request: web.Request, draft: str | None = None) -> dict:
+    from .access import Access, is_loopback
+    from .app import REQUEST_INFO
+    acc = self.access or Access()
+    info = REQUEST_INFO.get() or {}
+    client, peer = info.get("client_ip", request.remote or ""), info.get("peer", request.remote or "")
+    db_list = acc.db_cidrs() if acc.db_path else []
+    return {"bind": acc.bind, "exposed": acc.exposed, "allowed_hosts": sorted(acc.allowed_hosts),
+            "env_cidrs": acc.env_cidrs, "trusted": acc.trusted, "db_cidrs": db_list,
+            "draft": draft if draft is not None else "\n".join(db_list), "client": client, "peer": peer,
+            "port": os.environ.get("ADMIN_PUBLIC_PORT", "8088"),
+            "via_gateway": bool(acc.gateway) and peer == acc.gateway and not is_loopback(peer),
+            "insecure": bool(info.get("insecure")), "config_errors": acc.config_errors}
+
+
+async def _settings_page(self, request: web.Request, errors: list | None = None, saved: bool = False,
+                         access_draft: str | None = None, access_errors: list | None = None):
     one = lambda sql: self.rw.execute(sql).fetchone()[0]  # noqa: E731
     stats = {
         "events": one("SELECT COUNT(*) FROM events"), "oldest": one("SELECT MIN(ts) FROM events") or "",
@@ -335,7 +353,8 @@ async def _settings_page(self, request: web.Request, errors: list | None = None,
                          purge_pending=bool(self.rw.execute("SELECT 1 FROM state WHERE k='purge_request'").fetchone()),
                          vacuum_pending=bool(self.rw.execute("SELECT 1 FROM state WHERE k='vacuum_request'").fetchone()),
                          last_vacuum=settings.get_state(self.rw, "last_vacuum"), deletions=datadelete.recent(self.rw),
-                         deleted=request.query.get("deleted") == "1",
+                         deleted=request.query.get("deleted") == "1", acc=_access_info(self, request, access_draft),
+                         access_errors=access_errors or [], access_saved=request.query.get("access") == "1",
                          max_days=settings.MAX_RETENTION_DAYS, nav="settings")
 
 
@@ -392,6 +411,29 @@ async def _delete_run(self, request: web.Request):
     raise web.HTTPSeeOther("/settings?deleted=1")
 
 
+async def _settings_access(self, request: web.Request):
+    """Save the source-IP allowlist.  Refuses a list that would lock out the person saving it."""
+    from .access import SETTING_KEY, is_loopback, parse_cidrs
+    form = await request.post()
+    text = str(form.get("allow_cidrs", ""))[:8000]
+    cidrs, errs = parse_cidrs(text.replace(",", "\n").splitlines())
+    acc = self.access
+    info = _access_info(self, request)
+    client = info["client"]
+    if not errs and cidrs and acc and not is_loopback(client) and not acc.ip_allowed(client, cidrs):
+        errs.append(f"Not saved: your current address {client} would not be allowed by this list. "
+                    f"Add it (e.g. {client}/32) or connect from an allowed address first.")
+    if errs:
+        return await self.settings_page(request, access_draft=text, access_errors=errs)
+    with self.lock:
+        settings.put_state(self.rw, SETTING_KEY, cidrs)
+    if acc:
+        acc.invalidate()
+    print(f"[admin] admin allowlist set to {cidrs or 'unrestricted'} by {self.admin_user} from {client}", flush=True)
+    raise web.HTTPSeeOther("/settings?access=1")
+
+
+RuleViews.settings_access = _settings_access
 RuleViews.settings_vacuum = _settings_vacuum
 RuleViews.delete_confirm = _delete_confirm
 RuleViews.delete_run = _delete_run

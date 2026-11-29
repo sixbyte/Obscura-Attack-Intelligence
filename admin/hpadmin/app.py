@@ -2,9 +2,11 @@
 
 Security model
 --------------
-* Published by docker on 127.0.0.1 only (see docker-compose.yml).  In addition
-  the Host header must be a loopback name (blocks DNS-rebinding attacks).
-* HTTP Basic authentication (constant time compare, failure throttling).
+* Published by docker on 127.0.0.1 by default (ADMIN_BIND).  The Host header must
+  be a loopback name, or one listed in ADMIN_ALLOWED_HOSTS when exposed (blocks
+  DNS-rebinding attacks).  An optional source-IP allowlist (Settings /
+  ADMIN_ALLOW_CIDRS) is checked before authentication; see access.py.
+* HTTP Basic authentication (constant time compare, per-IP failure throttling).
 * Only GET/HEAD, except rule management (POST /rules/...), settings / data
   deletion (POST /settings...) and IP category / re-lookup (POST /ip/...) which require a loopback Origin/Referer plus a
   CSRF token, and the MCP endpoint (POST /mcp)
@@ -17,6 +19,7 @@ Security model
 from __future__ import annotations
 
 import base64
+import contextvars
 import csv
 import hmac
 import io
@@ -34,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 import jinja2
 from aiohttp import web
 
+from .access import LOOPBACK_HOSTS, Access
 from .ingest import Ingestor, Store, _b64, _valid_ip
 from . import dashgeo, ipcat, settings
 from .ipviews import IPViews, panel as ip_panel
@@ -58,7 +62,6 @@ METHOD_LANES = ["GET", "POST", "HEAD", "PUT/DELETE/other", "non-HTTP", "SSH", "S
 LANE_CLS = {"GET": "m-get", "POST": "m-post", "HEAD": "m-head", "PUT/DELETE/other": "m-other", "non-HTTP": "m-raw", "SSH": "m-ssh",
             "SMB": "m-smb", "LDAP": "m-ldap", "WinRM": "m-winrm"}
 OTHER_LANES = {"ssh": "SSH", "smb": "SMB", "ldap": "LDAP", "winrm": "WinRM"}
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'")
@@ -216,19 +219,6 @@ def load_credentials(data_dir: str) -> tuple[str, str]:
     return user, pw
 
 
-class AuthFailures:
-    def __init__(self) -> None:
-        self.fail: list[float] = []
-
-    def blocked(self) -> bool:
-        now = time.time()
-        self.fail = [t for t in self.fail if now - t < 300]
-        return len(self.fail) >= 20
-
-    def add(self) -> None:
-        self.fail.append(time.time())
-
-
 def _host_only(value: str) -> str:
     value = value or ""
     if value.startswith("["):
@@ -236,7 +226,7 @@ def _host_only(value: str) -> str:
     return value.rsplit(":", 1)[0]
 
 
-def _origin_ok(request: web.Request, required: bool) -> bool:
+def _origin_ok(request: web.Request, required: bool, access: Access | None = None) -> bool:
     """CSRF / DNS-rebinding guard for state-changing requests.
 
     The request must come from this same admin origin (any loopback host:port, e.g. an SSH tunnel on
@@ -258,7 +248,7 @@ def _origin_ok(request: web.Request, required: bool) -> bool:
         netloc = u.netloc.lower()
     except ValueError:
         return False
-    if host not in LOOPBACK_HOSTS and f"[{host}]" not in LOOPBACK_HOSTS:
+    if not (access.host_ok(host) if access else (host in LOOPBACK_HOSTS or f"[{host}]" in LOOPBACK_HOSTS)):
         return False
     return netloc == (request.host or "").lower() if required else True
 
@@ -267,8 +257,11 @@ def csrf_token(pw: str) -> str:
     return hmac.new(pw.encode(), b"obscura-csrf-v1", "sha256").hexdigest()[:40]
 
 
-def make_middlewares(user: str, pw: str, mcp_token: str | None):
-    failures = AuthFailures()
+REQUEST_INFO: contextvars.ContextVar[dict] = contextvars.ContextVar("request_info", default={})
+
+
+def make_middlewares(user: str, pw: str, mcp_token: str | None, access: Access | None = None):
+    access = access or Access()
     expected = base64.b64encode(f"{user}:{pw}".encode()).decode()
     csrf = csrf_token(pw)
 
@@ -280,30 +273,40 @@ def make_middlewares(user: str, pw: str, mcp_token: str | None):
             if request.method not in ("GET", "HEAD") and not (
                     request.method == "POST" and (is_mcp or path.startswith(("/rules/", "/settings", "/ip/")))):
                 raise web.HTTPMethodNotAllowed(request.method, ["GET", "HEAD"])
-            if _host_only(request.host).lower() not in LOOPBACK_HOSTS:
-                raise web.HTTPMisdirectedRequest(text="host not allowed")
-            if failures.blocked():
+            host = _host_only(request.host).lower()
+            if not access.host_ok(host):
+                raise web.HTTPMisdirectedRequest(
+                    text="host not allowed" + (" (add it to ADMIN_ALLOWED_HOSTS)" if access.exposed else ""))
+            client = access.client_ip(request.remote, request.headers.get("X-Forwarded-For"))
+            if not access.ip_allowed(client):
+                raise web.HTTPForbidden(text="source address not allowed")
+            if access.blocked(client):
                 raise web.HTTPTooManyRequests(text="too many failed logins, retry later")
+            proxied_https = request.headers.get("X-Forwarded-Proto", "").lower() == "https" and \
+                client != (request.remote or "")
+            REQUEST_INFO.set({"client_ip": client, "peer": request.remote or "", "host": host,
+                              "insecure": not (host in LOOPBACK_HOSTS or f"[{host}]" in LOOPBACK_HOSTS)
+                              and request.scheme != "https" and not proxied_https})
             auth = request.headers.get("Authorization", "")
             if is_mcp:
                 if not mcp_token:
                     raise web.HTTPNotFound()
-                if not _origin_ok(request, required=False):
+                if not _origin_ok(request, required=False, access=access):
                     raise web.HTTPForbidden(text="origin not allowed")
                 token = auth[7:] if auth.startswith("Bearer ") else ""
                 if not hmac.compare_digest(token.encode(), mcp_token.encode()):
                     if auth:
-                        failures.add()
+                        access.failed(client)
                     raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Bearer realm="obscura-mcp"'})
             else:
                 token = auth[6:] if auth.startswith("Basic ") else ""
                 if not hmac.compare_digest(token.encode(), expected.encode()):
                     if auth:
-                        failures.add()
+                        access.failed(client)
                     raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="obscura-admin", charset="UTF-8"'})
                 if request.method == "POST":
                     form = await request.post()
-                    if not _origin_ok(request, required=True) or not hmac.compare_digest(
+                    if not _origin_ok(request, required=True, access=access) or not hmac.compare_digest(
                             str(form.get("csrf", "")).encode(), csrf.encode()):
                         raise web.HTTPForbidden(text="CSRF check failed")
             resp = await handler(request)
@@ -348,6 +351,7 @@ class Views:
     def render(self, name: str, **ctx) -> web.Response:
         ctx.setdefault("nav", name.split(".")[0])
         ctx["ingest_error"] = self.ing.last_error
+        ctx["req"] = REQUEST_INFO.get()
         html = self.env.get_template(name).render(**ctx)
         return web.Response(text=html, content_type="text/html", charset="utf-8")
 
@@ -876,7 +880,13 @@ def build_app() -> web.Application:
     ingestor.start()
     user, pw = load_credentials(data_dir)
     mcp_token = load_mcp_token(data_dir)
-    app = web.Application(middlewares=make_middlewares(user, pw, mcp_token), client_max_size=256 * 1024)
+    access = Access(store.db_path)
+    for err in access.config_errors:
+        print(f"[admin] WARNING: {err}", file=sys.stderr, flush=True)
+    if access.exposed and not access.allowed_hosts:
+        print("[admin] WARNING: ADMIN_BIND is not loopback but ADMIN_ALLOWED_HOSTS is empty - remote requests "
+              "are refused until the host names / IPs used to reach the UI are listed there", file=sys.stderr, flush=True)
+    app = web.Application(middlewares=make_middlewares(user, pw, mcp_token, access), client_max_size=256 * 1024)
     v = Views(store, ingestor)
     v.env.globals["csrf"] = csrf_token(pw)
     lock = threading.Lock()
@@ -884,6 +894,7 @@ def build_app() -> web.Application:
     mcp_info = {"enabled": bool(mcp_token), "url": f"http://127.0.0.1:{port}/mcp", "token": mcp_token or ""}
     rv = RuleViews(v, store, lock, mcp_info)
     rv.admin_user = user
+    rv.access = access
     app.add_routes(rv.routes())
     iv = IPViews(v, rv.rw, lock)
     iv.admin_user = user

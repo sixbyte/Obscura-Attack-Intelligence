@@ -23,6 +23,7 @@
   </nav>
 </header>
 <main>
+{% if req.get('insecure') %}<div class="warn">Plain HTTP over the network: your password and this page are sent unencrypted. Use an SSH tunnel or an HTTPS reverse proxy.</div>{% endif %}
 {% if ingest_error %}<div class="warn">Log ingest error: {{ ingest_error|vis }}</div>{% endif %}
 {% block body %}{% endblock %}
 </main>

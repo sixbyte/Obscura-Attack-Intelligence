@@ -20,6 +20,29 @@
      <span class="muted">— default 2 weeks</span></p>
   <p><button class="ok">Save</button></p>
 </form>
+<section class="card" id="access"><h3>Admin UI access</h3>
+{% if access_saved %}<div class="card okbox">Allowlist saved.</div>{% endif %}
+{% for e in access_errors %}<div class="warn">{{ e }}</div>{% endfor %}
+{% for e in acc.config_errors %}<div class="warn">Configuration: {{ e }}</div>{% endfor %}
+<table class="kv">
+  <tr><th>Published on</th><td><code>{{ acc.bind }}:{{ acc.port }}</code> {% if acc.exposed %}<b>— reachable from the network</b>{% else %}— this host only (default){% endif %}
+    <br><small class="muted">Set in <code>.env</code> (<code>ADMIN_BIND</code>, <code>ADMIN_PORT</code>, <code>ADMIN_ALLOWED_HOSTS</code>), then <code>docker compose up -d</code>. The container cannot change its own port binding.</small></td></tr>
+  <tr><th>Accepted host names</th><td>127.0.0.1, localhost, ::1{% for h in acc.allowed_hosts %}, {{ h }}{% endfor %}
+    {% if acc.exposed and not acc.allowed_hosts %}<br><span class="warn">ADMIN_ALLOWED_HOSTS is empty: requests from the network are refused (421).</span>{% endif %}</td></tr>
+  <tr><th>Your address</th><td><code>{{ acc.client|vis }}</code>{% if acc.peer != acc.client %} <small class="muted">(via proxy {{ acc.peer|vis }})</small>{% endif %}</td></tr>
+  <tr><th>Trusted proxies</th><td>{{ acc.trusted|join(', ') if acc.trusted else 'none — X-Forwarded-For is ignored' }}</td></tr>
+  <tr><th>Always allowed</th><td>loopback{% for c in acc.env_cidrs %}, {{ c }}{% endfor %} <small class="muted">(ADMIN_ALLOW_CIDRS)</small></td></tr>
+</table>
+{% if acc.via_gateway %}<div class="warn">Your connection arrives from the Docker gateway ({{ acc.client|vis }}), not from your real address — Docker's userland proxy (Docker Desktop, or connections from the host itself) hides client IPs. An allowlist cannot tell clients apart here; restrict access with the host firewall instead.</div>{% endif %}
+{% if acc.insecure %}<div class="warn">You are using plain HTTP over the network: the password is sent unencrypted. Use an SSH tunnel or an HTTPS reverse proxy (see README).</div>{% endif %}
+<form method="post" action="/settings/access">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p><label>Allowed source addresses (one IP or CIDR per line; empty = no restriction)<br>
+    <textarea name="allow_cidrs" rows="5" cols="44" placeholder="203.0.113.10/32&#10;2001:db8::/48">{{ acc.draft }}</textarea></label></p>
+  <p class="muted small">Checked before the password on every request (403 otherwise). Loopback is always allowed. A list that does not include your current address is refused. Recovery: <code>docker compose exec admin python -m hpadmin.cli reset-allowlist</code>, or put your address in <code>ADMIN_ALLOW_CIDRS</code> in <code>.env</code> and run <code>docker compose up -d admin</code>.</p>
+  <p><button class="ok">Save allowlist</button></p>
+</form>
+</section>
 <section class="card"><h3>Storage</h3>
 <table class="kv">
   <tr><th>Events stored</th><td>{{ stats.events }} (oldest {{ stats.oldest|lt if stats.oldest else '—' }}, newest {{ stats.newest|lt if stats.newest else '—' }})</td></tr>

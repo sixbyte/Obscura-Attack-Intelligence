@@ -147,13 +147,18 @@ services:
     user: "10002:10002"
     group_add: ["10001"]           # to read the sensor logs (group-readable)
     ports:
-      # admin UI is published on host 127.0.0.1 only (never on external interfaces)
-      - "127.0.0.1:${ADMIN_PORT:-8088}:8000/tcp"
+      # admin UI: host 127.0.0.1 only by default. ADMIN_BIND=0.0.0.0 publishes it on the network - then also
+      # set ADMIN_ALLOWED_HOSTS and restrict sources (Settings or ADMIN_ALLOW_CIDRS); see README
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8088}:8000/tcp"
     environment:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-0}
       ADMIN_PUBLIC_PORT: ${ADMIN_PORT:-8088}
+      ADMIN_BIND: ${ADMIN_BIND:-127.0.0.1}
+      ADMIN_ALLOWED_HOSTS: ${ADMIN_ALLOWED_HOSTS:-}   # extra Host names / IPs the UI may be addressed by
+      ADMIN_ALLOW_CIDRS: ${ADMIN_ALLOW_CIDRS:-}       # source addresses always allowed (merged with Settings)
+      ADMIN_TRUSTED_PROXIES: ${ADMIN_TRUSTED_PROXIES:-}  # proxies whose X-Forwarded-For is trusted
       ADMIN_TZ: ${ADMIN_TZ:-Asia/Tokyo}
       # LLM detection engineering over MCP (POST /mcp, bearer token)
       MCP_ENABLED: ${MCP_ENABLED:-true}

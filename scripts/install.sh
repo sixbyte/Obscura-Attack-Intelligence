@@ -4,6 +4,7 @@
 #   ./scripts/install.sh                     # latest images (main branch), in the current checkout
 #   ./scripts/install.sh --version 1.1.0     # pin a release (image tag + matching rules/ and scripts)
 #   ./scripts/install.sh --dir /opt/obscura  # clone the repository there first if needed
+#   ./scripts/install.sh --admin-bind 0.0.0.0  # publish the admin UI on the network (default 127.0.0.1)
 #
 # What it does (safe to run again; it never overwrites an existing .env value):
 #   1. clone the repository (or use the existing checkout) and switch to the requested release
@@ -17,6 +18,7 @@ set -euo pipefail
 REPO_URL=${OBSCURA_REPO_URL:-https://github.com/sixbyte/Obscura-Attack-Intelligence.git}
 VERSION=latest
 DIR=""
+ADMIN_BIND_OPT=""
 COMPOSE_FILE_NAME=docker-compose.release.yml
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -26,12 +28,17 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION=${2:-}; shift 2 ;;
     --dir) DIR=${2:-}; shift 2 ;;
+    --admin-bind) ADMIN_BIND_OPT=${2:-}; shift 2 ;;
     -h|--help) usage 0 ;;
     *) echo "unknown option: $1" >&2; usage 2 ;;
   esac
 done
 [[ "$VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+)$ ]] || die "--version must be 'latest' or X.Y.Z"
 VERSION=${VERSION#v}
+if [[ -n "$ADMIN_BIND_OPT" ]]; then
+  [[ "$ADMIN_BIND_OPT" =~ ^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$ \
+     || "$ADMIN_BIND_OPT" =~ ^\[?[0-9A-Fa-f:]{2,39}\]?$ ]] || die "--admin-bind must be an IPv4 or IPv6 address"
+fi
 [[ "$REPO_URL" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(\.git)?$ ]] || die "invalid OBSCURA_REPO_URL"
 
 for cmd in git docker openssl; do command -v "$cmd" >/dev/null || die "$cmd is required"; done
@@ -64,8 +71,9 @@ else
 fi
 
 # ----------------------------------------------------------------------- .env
+created_env=0
 if [[ ! -f .env ]]; then
-  (umask 077; cp .env.example .env)
+  (umask 077; cp .env.example .env); created_env=1
   echo "install: created .env from .env.example - review ports / BIND_ADDR before exposing the sensors"
 fi
 chmod 600 .env
@@ -79,6 +87,24 @@ set_env() {  # set KEY=VALUE only when the key is missing or empty
   fi
 }
 set_env ADMIN_PASSWORD "$(openssl rand -base64 24 | tr -d '/+=\n' | cut -c1-24)"
+current_bind=$(grep -E '^ADMIN_BIND=' .env | tail -1 | cut -d= -f2- || true)
+if [[ -n "$ADMIN_BIND_OPT" && "$created_env" == 1 ]]; then
+  sed -i.bak "s|^ADMIN_BIND=.*|ADMIN_BIND=${ADMIN_BIND_OPT}|" .env && rm -f .env.bak   # fresh .env from the example
+elif [[ -n "$ADMIN_BIND_OPT" && -n "$current_bind" && "$current_bind" != "$ADMIN_BIND_OPT" ]]; then
+  die "ADMIN_BIND is already ${current_bind} in .env - edit .env yourself to change it (not changed)"
+fi
+set_env ADMIN_BIND "${ADMIN_BIND_OPT:-127.0.0.1}"
+bind=$(grep -E '^ADMIN_BIND=' .env | tail -1 | cut -d= -f2-)
+if [[ "$bind" != 127.* && "$bind" != "::1" && "$bind" != "[::1]" ]]; then
+  cat >&2 <<WARN
+install: WARNING - the admin UI will be published on ${bind} (reachable from the network).
+         - list the names/IPs used to reach it in ADMIN_ALLOWED_HOSTS (otherwise remote requests get 421)
+         - restrict source addresses: Settings -> Admin UI access, or ADMIN_ALLOW_CIDRS in .env
+         - Basic auth over plain HTTP sends the password unencrypted: put an HTTPS reverse proxy in front
+           or keep 127.0.0.1 and use an SSH tunnel (README "Admin UI on the network")
+WARN
+  grep -qE '^ADMIN_ALLOWED_HOSTS=.+' .env || echo "install: WARNING - ADMIN_ALLOWED_HOSTS is empty in .env" >&2
+fi
 if grep -qE '^HP_VERSION=' .env; then
   sed -i.bak "s|^HP_VERSION=.*|HP_VERSION=${VERSION}|" .env && rm -f .env.bak
 else
@@ -101,4 +127,8 @@ done
 port=$(grep -E '^ADMIN_PORT=' .env | cut -d= -f2); port=${port:-8088}
 echo
 echo "install: done (images: ${VERSION}). Admin UI: http://127.0.0.1:${port}/ (user/password in .env)"
-echo "         from another machine use an SSH tunnel: ssh -L ${port}:127.0.0.1:${port} <this host>"
+if [[ "$bind" == 127.* || "$bind" == "::1" || "$bind" == "[::1]" ]]; then
+  echo "         from another machine use an SSH tunnel: ssh -L ${port}:127.0.0.1:${port} <this host>"
+else
+  echo "         published on ${bind}:${port} - see the warnings above"
+fi

@@ -210,7 +210,7 @@ Host ports are configurable in `.env` (`HTTP_PORT` `HTTPS_PORT` `SSH_PORT` `SMB_
 If the real sshd uses port 22, **move it to another port and confirm you can log in there first**, then set `SSH_PORT=22`.
 
 ### Accessing the admin UI
-The admin UI is published only on the host's `127.0.0.1:${ADMIN_PORT}`. Use an SSH tunnel to view it remotely:
+By default the admin UI is published only on the host's `127.0.0.1:${ADMIN_PORT}`. Use an SSH tunnel to view it remotely:
 
 ```bash
 ssh -L 8088:127.0.0.1:8088 <real-sshd-user>@<server> -p <real-sshd-port>
@@ -219,6 +219,25 @@ ssh -L 8088:127.0.0.1:8088 <real-sshd-user>@<server> -p <real-sshd-port>
 
 If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown in `docker compose logs admin` (it is also stored in the `admin-data` volume).
 
+### Admin UI on the network (optional)
+By default the admin UI is published on `127.0.0.1` only (`ADMIN_BIND=127.0.0.1`); an SSH tunnel is the safest way to reach it. To publish it on the network:
+
+1. In `.env` set `ADMIN_BIND=0.0.0.0` (or one interface address) and `ADMIN_ALLOWED_HOSTS` to the name(s) / IP(s) you will type in the browser, e.g. `ADMIN_ALLOWED_HOSTS=admin.example.com,203.0.113.5`. Other Host headers are refused with 421 (DNS-rebinding protection), so without this list nothing from the network gets in.
+2. Restrict who may connect: either `ADMIN_ALLOW_CIDRS=198.51.100.10/32,2001:db8::/48` in `.env`, or **Settings → Admin UI access** (one IP/CIDR per line). The check runs on every request before the password (403 otherwise); loopback is always allowed; both lists are merged; both empty = no source restriction. The page shows the address it sees for you and refuses to save a list that would lock you out.
+3. `docker compose up -d` (or `./scripts/install.sh --admin-bind 0.0.0.0` on a new install - it never changes an existing `ADMIN_BIND` silently).
+4. Put TLS in front. Basic auth over plain HTTP sends the password in clear text, and the UI shows a warning banner when it is used that way. Example with Caddy on the same host (keep `ADMIN_BIND=127.0.0.1`, publish only Caddy):
+
+   ```
+   admin.example.com {
+       reverse_proxy 127.0.0.1:8088
+   }
+   ```
+   With a proxy in front, set `ADMIN_ALLOWED_HOSTS=admin.example.com` and, so that the allowlist sees real client addresses, `ADMIN_TRUSTED_PROXIES` to the address the proxy connects from (shown as "Your address" in Settings, typically the Docker gateway such as `172.31.251.1`). `X-Forwarded-For` is ignored unless the peer is a trusted proxy.
+
+- **Client addresses**: the allowlist uses the TCP peer address. On Linux, connections from other hosts keep their real address; connections from the host itself and everything on Docker Desktop arrive from the Docker gateway. Settings warns when that happens - then restrict access with the host firewall, e.g. `iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdstport 8088 ! -s 198.51.100.10 -j DROP` (Docker bypasses ufw for published ports).
+- **Failed logins** are throttled per client address (10 per 5 minutes, plus a global cap).
+- **Lost access?** `docker compose exec admin python -m hpadmin.cli reset-allowlist` removes the Settings list, or add your address to `ADMIN_ALLOW_CIDRS` and run `docker compose up -d admin`. Going back to `ADMIN_BIND=127.0.0.1` always works through an SSH tunnel.
+
 ## Security design
 
 | Threat | Mitigation |
@@ -226,7 +245,7 @@ If `ADMIN_PASSWORD` is empty, a password is generated on first start and shown i
 | Host compromise through the honeypot | All commands are emulated in Python. No execution APIs (subprocess / eval / exec / outbound sockets). The virtual FS lives in memory only |
 | Container escape / privilege escalation | Non-root users (UID 10001/10002), `read_only` root FS, `cap_drop: ALL`, `no-new-privileges`, Docker default seccomp, `/tmp` mounted `noexec,nosuid,nodev`, `pids_limit`, memory and CPU limits, core dumps disabled, pip/apt removed from the runtime image |
 | Being used as a pivot (outbound attacks, C2) | Sensor networks have NAT (masquerade) and inter-container traffic disabled, and DNS disabled. The `egress-guard` service additionally drops new outbound connections in the host firewall (replies are allowed) and the sensors only start once those rules exist |
-| External access to the admin UI | Published on 127.0.0.1 only. Requests whose Host header is not a loopback name are rejected (DNS rebinding), Basic auth with constant-time comparison and lockout after repeated failures |
+| External access to the admin UI | Published on 127.0.0.1 by default. Host header must be a loopback name or listed in `ADMIN_ALLOWED_HOSTS` (DNS rebinding); optional source-IP allowlist checked before authentication (loopback always allowed, self-lockout refused, X-Forwarded-For only from trusted proxies); Basic auth with constant-time comparison and per-address throttling; warning banner for plain HTTP over the network |
 | XSS etc. in the admin UI | Jinja2 autoescaping; control, bidi and zero-width characters are made visible (e.g. `‮`); attacker data is never used as a link or attribute URL; no JavaScript at all and a CSP that forbids scripts; `X-Frame-Options: DENY`; the only state-changing requests (rule management) are POST forms that must be same-origin (`Sec-Fetch-Site`, Origin/Referer matching the admin's own loopback host:port) and carry a CSRF token |
 | CSV injection | Cells starting with `=` `+` `-` `@` are prefixed with `'` |
 | Disk exhaustion / DoS | Log rotation (default 50 MB × 6), per-field length caps, HTTP header 32 KB / body 1 MB caps, connection timeouts, concurrent connection limits (global and per IP), SSH session / idle / command limits, virtual FS 4 MB per session, samples capped at 200 MB total, admin DB pruned beyond the maximum event count |
@@ -281,6 +300,8 @@ admin/hpadmin/dnsclient.py    minimal DNS client used by the enricher
 admin/hpadmin/ipcat.py        lookup queue / results, IP categorisation
 admin/hpadmin/ipcategories.yml  source IP categories (search engines, scanners, clouds, ...)
 admin/hpadmin/ipviews.py      Networks / ASNs pages, category override, re-lookup
+admin/hpadmin/access.py       admin exposure: allowed Host names, source-IP allowlist, login throttling
+admin/hpadmin/cli.py          maintenance commands (reset-allowlist)
 admin/hpadmin/datadelete.py   delete the stored data of one IP or session, VACUUM
 admin/hpadmin/dashgeo.py      Dashboard world map and source breakdown
 admin/hpadmin/worldmap.json   country shapes for the map (Natural Earth 1:110m, public domain)
