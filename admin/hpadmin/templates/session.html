@@ -9,6 +9,7 @@
   <tr><th>Last credentials</th><td><code>{{ info.username|vis }}</code> / <code>{{ info.password|vis }}</code> {{ ' (login succeeded)' if info.login else '' }}</td></tr>
 </table>
 {% endif %}
+<p><form method="post" action="/settings/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="session"><input type="hidden" name="target" value="{{ sid }}"><button class="bad">Delete data</button></form> <span class="muted">— all stored data of this session (asks for confirmation)</span></p>
 <section class="card"><h3>Transcript (emulated terminal)</h3>
 {% if transcript %}
 <div class="term">{% for t in transcript %}<div class="tl"><span class="ps">$</span> <span class="cmd">{{ t.cmd|vis(4096) }}</span>

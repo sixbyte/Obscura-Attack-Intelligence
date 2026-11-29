@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.parse import unquote_plus, urlsplit
 
-from . import detect, settings
+from . import datadelete, detect, settings
 
 PURGE_INTERVAL = 3600  # seconds between automatic retention runs
 from .webanalysis import compute_tags, header_map
@@ -154,6 +154,7 @@ class Store:
             if col not in cols:
                 conn.execute(f"ALTER TABLE ip_stats ADD COLUMN {col} INTEGER DEFAULT 0")
         detect.init(conn)
+        datadelete.init(conn)
         conn.commit()
         conn.close()
 
@@ -280,6 +281,13 @@ class Ingestor(threading.Thread):
                     last_purge = time.time()
             except Exception as exc:
                 self.last_error = f"retention: {type(exc).__name__}: {exc}"[:300]
+            try:
+                if self.conn.execute("SELECT 1 FROM state WHERE k='vacuum_request'").fetchone():
+                    with self.conn:
+                        self.conn.execute("DELETE FROM state WHERE k='vacuum_request'")
+                    settings.put_state(self.conn, "last_vacuum", datadelete.vacuum(self.conn))
+            except Exception as exc:
+                self.last_error = f"vacuum: {type(exc).__name__}: {exc}"[:300]
             self.last_run = time.time()
             time.sleep(2)
 

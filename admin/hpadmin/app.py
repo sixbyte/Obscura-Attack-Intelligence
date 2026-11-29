@@ -5,8 +5,9 @@ Security model
 * Published by docker on 127.0.0.1 only (see docker-compose.yml).  In addition
   the Host header must be a loopback name (blocks DNS-rebinding attacks).
 * HTTP Basic authentication (constant time compare, failure throttling).
-* Only GET/HEAD, except rule management (POST /rules/...) which requires a
-  loopback Origin/Referer plus a CSRF token, and the MCP endpoint (POST /mcp)
+* Only GET/HEAD, except rule management (POST /rules/...) and settings / data
+  deletion (POST /settings...) which require a loopback Origin/Referer plus a
+  CSRF token, and the MCP endpoint (POST /mcp)
   which uses a separate bearer token.
 * All attacker supplied data is rendered through Jinja2 autoescaping plus a
   filter that makes control / bidi / zero-width characters visible.  No
@@ -855,6 +856,7 @@ def build_app() -> web.Application:
     port = os.environ.get("ADMIN_PUBLIC_PORT", "8088")
     mcp_info = {"enabled": bool(mcp_token), "url": f"http://127.0.0.1:{port}/mcp", "token": mcp_token or ""}
     rv = RuleViews(v, store, lock, mcp_info)
+    rv.admin_user = user
     app.add_routes(rv.routes())
     if mcp_token:
         server = MCPServer(store, lock)

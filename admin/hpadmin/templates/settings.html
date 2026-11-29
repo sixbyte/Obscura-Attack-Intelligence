@@ -2,6 +2,7 @@
 {% block body %}
 <h2>Settings</h2>
 {% if saved %}<div class="card okbox">Saved. The retention cleanup runs now with the new setting.</div>{% endif %}
+{% if deleted %}<div class="card okbox">Deleted. See "Deleted data" below for the row counts.</div>{% endif %}
 {% for e in errors %}<div class="warn">{{ e }}</div>{% endfor %}
 <form method="post" action="/settings" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -19,10 +20,27 @@
 <table class="kv">
   <tr><th>Events stored</th><td>{{ stats.events }} (oldest {{ stats.oldest|lt if stats.oldest else '—' }}, newest {{ stats.newest|lt if stats.newest else '—' }})</td></tr>
   <tr><th>Detections / IOCs</th><td>{{ stats.detections }} / {{ stats.iocs }}</td></tr>
-  <tr><th>Database file</th><td>{{ stats.db_mb }} MB <span class="muted">(space freed by the cleanup is reused for new data)</span></td></tr>
+  <tr><th>Database file</th><td>{{ stats.db_mb }} MB, of which {{ stats.free_mb }} MB free pages <span class="muted">(space freed by cleanup or deletion is reused for new data; VACUUM returns it to the disk)</span></td></tr>
+  <tr><th>Last VACUUM</th><td>{% if last_vacuum.get('ran') %}{{ last_vacuum.ran|lt }} — {{ last_vacuum.before_mb }} MB → {{ last_vacuum.after_mb }} MB in {{ last_vacuum.seconds }} s{% else %}not run yet{% endif %}</td></tr>
   <tr><th>Last cleanup</th><td>{% if last.get('ran') %}{{ last.ran|lt }} — {% if last.get('cutoff') %}removed data before {{ last.cutoff|lt }}:
       {% for t, n in last.get('deleted', {}).items() %}{{ t }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}retention is unlimited, nothing removed{% endif %}{% else %}not run yet{% endif %}</td></tr>
 </table>
 <form method="post" action="/settings/purge" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if purge_pending else '' }}>{{ 'Cleanup queued…' if purge_pending else 'Run cleanup now' }}</button></form>
+<form method="post" action="/settings/vacuum" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button {{ 'disabled' if vacuum_pending else '' }}>{{ 'VACUUM queued…' if vacuum_pending else 'Reclaim space (VACUUM)' }}</button></form>
+<p class="muted">VACUUM rewrites the whole database: it needs free disk space of up to the database size and pauses ingestion while it runs (new log lines are read afterwards).</p>
+</section>
+<section class="card"><h3>Delete data of an IP or session</h3>
+<form method="post" action="/settings/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <select name="kind"><option value="ip">Source IP</option><option value="session">Session ID</option></select>
+  <input name="target" size="40" maxlength="64" placeholder="203.0.113.7 or 0123456789abcdef" required>
+  <button class="bad">Delete…</button> <span class="muted">— shows the row counts and asks for confirmation first</span>
+</form>
+<h3>Deleted data</h3>
+{% if deletions %}<table class="grid">
+  <tr><th>Time</th><th>By</th><th>Target</th><th>Rows deleted</th></tr>
+  {% for d in deletions %}<tr><td class="nw">{{ d.ts|lt }}</td><td>{{ d.actor|vis }} <span class="muted">{{ d.remote|vis }}</span></td><td>{{ d.kind }} <code>{{ d.target|vis }}</code></td>
+    <td>{% for t, n in d.counts.items() %}{{ t }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Nothing deleted manually yet</p>{% endif %}
 </section>
 {% endblock %}

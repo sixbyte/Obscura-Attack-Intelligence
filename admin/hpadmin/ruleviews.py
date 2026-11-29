@@ -11,7 +11,7 @@ from aiohttp import web
 
 import yaml
 
-from . import contrib, detect, officialset, settings
+from . import contrib, datadelete, detect, officialset, settings
 from .rules import LEVELS, TEMPLATE, RuleError, dump_rule
 
 PAGE = 50
@@ -30,6 +30,7 @@ class RuleViews:
         self.rw.row_factory = sqlite3.Row
         self.db_path = store.db_path
         self.mcp_info = mcp_info
+        self.admin_user = "admin"
 
     def q(self, sql, args=()):
         return self.rw.execute(sql, args).fetchall()
@@ -56,6 +57,9 @@ class RuleViews:
             web.get("/settings", self.settings_page),
             web.post("/settings", self.settings_post),
             web.post("/settings/purge", self.settings_purge),
+            web.post("/settings/vacuum", self.settings_vacuum),
+            web.post("/settings/delete", self.delete_confirm),
+            web.post("/settings/delete/run", self.delete_run),
         ]
 
     # ----------------------------------------------------------------- list
@@ -309,11 +313,16 @@ async def _settings_page(self, request: web.Request, errors: list | None = None,
         stats["db_mb"] = round(os.path.getsize(self.db_path) / 1048576, 1)
     except OSError:
         stats["db_mb"] = 0
+    page_size = one("PRAGMA page_size")
+    stats["free_mb"] = round(one("PRAGMA freelist_count") * page_size / 1048576, 1)
     return self.v.render("settings.html", retention=settings.get(self.rw, "retention_days"),
                          dash=settings.get(self.rw, "dashboard_range"), ranges=settings.RANGES,
                          last=settings.get_state(self.rw, "last_purge"), stats=stats, errors=errors or [],
                          saved=saved or request.query.get("saved") == "1",
                          purge_pending=bool(self.rw.execute("SELECT 1 FROM state WHERE k='purge_request'").fetchone()),
+                         vacuum_pending=bool(self.rw.execute("SELECT 1 FROM state WHERE k='vacuum_request'").fetchone()),
+                         last_vacuum=settings.get_state(self.rw, "last_vacuum"), deletions=datadelete.recent(self.rw),
+                         deleted=request.query.get("deleted") == "1",
                          max_days=settings.MAX_RETENTION_DAYS, nav="settings")
 
 
@@ -335,6 +344,44 @@ async def _settings_purge(self, request: web.Request):
     raise web.HTTPSeeOther("/settings")
 
 
+async def _settings_vacuum(self, request: web.Request):
+    with self.lock:
+        settings.put_state(self.rw, "vacuum_request", {"by": "button"})
+    raise web.HTTPSeeOther("/settings")
+
+
+def _delete_target(form) -> tuple[str, str]:
+    kind = str(form.get("kind", ""))
+    try:
+        return kind, datadelete.normalize(kind, str(form.get("target", ""))[:200])
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc))
+
+
+async def _delete_confirm(self, request: web.Request):
+    """Step 1 (POST + CSRF): show what would be deleted.  Nothing is changed here."""
+    kind, target = _delete_target(await request.post())
+    counts = datadelete.plan(self.rw, kind, target)
+    return self.v.render("delete_confirm.html", kind=kind, target=target, counts=counts,
+                         total=sum(v for k, v in counts.items() if k != "iocs_shared"), nav="settings")
+
+
+async def _delete_run(self, request: web.Request):
+    """Step 2 (POST + CSRF + explicit confirm field): delete in one transaction and audit it."""
+    form = await request.post()
+    kind, target = _delete_target(form)
+    if form.get("confirm") != "yes":
+        raise web.HTTPBadRequest(text="deletion not confirmed")
+    with self.lock:
+        counts = datadelete.delete(self.rw, kind, target, shared_iocs=form.get("shared_iocs") == "1",
+                                   actor=self.admin_user, remote=request.remote or "")
+    print(f"[admin] deleted data of {kind} {target} by {self.admin_user}: {json.dumps(counts)}", flush=True)
+    raise web.HTTPSeeOther("/settings?deleted=1")
+
+
+RuleViews.settings_vacuum = _settings_vacuum
+RuleViews.delete_confirm = _delete_confirm
+RuleViews.delete_run = _delete_run
 RuleViews.settings_page = _settings_page
 RuleViews.settings_post = _settings_post
 RuleViews.settings_purge = _settings_purge

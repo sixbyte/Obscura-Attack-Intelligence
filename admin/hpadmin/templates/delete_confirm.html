@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Delete stored data of {{ 'IP' if kind == 'ip' else 'session' }} <code>{{ target|vis }}</code></h2>
+<section class="card warnbox">
+<p>The following rows will be deleted permanently. Detection rules and settings are not affected.</p>
+<table class="kv">
+  <tr><th>Events</th><td>{{ counts.events }}</td></tr>
+  <tr><th>Web requests</th><td>{{ counts.web_req }}</td></tr>
+  <tr><th>Detections</th><td>{{ counts.detections }}</td></tr>
+  <tr><th>SSH sessions</th><td>{{ counts.sessions }}</td></tr>
+  {% if kind == 'ip' %}
+  <tr><th>Per-IP statistics</th><td>{{ counts.ip_stats }}</td></tr>
+  <tr><th>IOCs seen only from this IP</th><td>{{ counts.iocs }}</td></tr>
+  <tr><th>IOCs last seen from this IP, seen more than once</th><td>{{ counts.iocs_shared }} <span class="muted">(kept unless the box below is ticked: they may also have come from other IPs)</span></td></tr>
+  {% else %}
+  <tr><th>Per-IP statistics</th><td><span class="muted">counters are reduced; the row and the source_ip IOC are removed if the IP has no other events</span></td></tr>
+  {% endif %}
+</table>
+<p class="muted">Already ingested log lines are not read again (the ingester keeps its file offset), so the data does not come back.
+   New events from this {{ 'IP' if kind == 'ip' else 'session' }} are stored as usual. The raw sensor logs (read-only here) and quarantined samples are not changed.
+   The database file only shrinks after "Reclaim space (VACUUM)" on the Settings page.</p>
+{% if total %}
+<form method="post" action="/settings/delete/run">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="target" value="{{ target }}">
+  <input type="hidden" name="confirm" value="yes">
+  {% if kind == 'ip' and counts.iocs_shared %}<p><label><input type="checkbox" name="shared_iocs" value="1"> Also delete the {{ counts.iocs_shared }} IOCs last seen from this IP</label></p>{% endif %}
+  <p><button class="bad">Delete {{ total }} rows</button> <a href="/settings">Cancel</a></p>
+</form>
+{% else %}
+<p>Nothing is stored for this {{ 'IP' if kind == 'ip' else 'session' }}. <a href="/settings">Back</a></p>
+{% endif %}
+</section>
+{% endblock %}

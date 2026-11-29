@@ -20,6 +20,7 @@
   <button>Update</button>
   <a href="/web?ip={{ ip|urlencode }}">Request list</a> · <a href="/events?ip={{ ip|urlencode }}">All events</a> · <a href="/sessions?ip={{ ip|urlencode }}">SSH sessions</a>
 </form>
+<p><form method="post" action="/settings/delete" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="ip"><input type="hidden" name="target" value="{{ ip }}"><button class="bad">Delete data</button></form> <span class="muted">— all stored data of this IP (asks for confirmation)</span></p>
 {% if truncated %}<div class="warn">Too many events: only the first {{ items|length }} events are shown. Narrow the time range.</div>{% endif %}
 
 <div class="tiles">
