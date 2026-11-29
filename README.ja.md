@@ -167,6 +167,31 @@ docker compose up -d --build
 ./scripts/verify-egress.sh
 ```
 
+### ビルド済みイメージからのインストール（GHCR）
+GitHub Actions（`.github/workflows/docker-publish.yml`）が、`main` への push とリリースタグ（`1.2.3` または `v1.2.3`）のたびに 3 つのイメージを公開します:
+`ghcr.io/sixbyte/obscura-attack-intelligence-sensor`、`-admin`、`-egress-guard`（タグ: `latest` = 最新の `main`、`X.Y.Z`、`X.Y`、`sha-…`）。
+`docker-compose.release.yml` は `docker-compose.yml` と同じ構成で、ビルドせずにこれらのイメージを使います。
+
+```bash
+git clone https://github.com/sixbyte/Obscura-Attack-Intelligence.git obscura && cd obscura
+./scripts/install.sh                    # 最新のイメージ
+./scripts/install.sh --version 1.2.0    # またはリリースを固定（そのタグのイメージ・rules/・スクリプト）
+```
+
+`install.sh` は何度実行しても安全です。チェックアウトを指定のリリースに切り替え（ローカルの変更があれば切り替えません）、`.env.example` から `.env` を作って `ADMIN_PASSWORD` を生成し（既存の値は上書きしません）、`HP_VERSION` を設定します。続いて `docker-compose.release.yml` で `docker compose pull` / `up -d` を行い、`egress-guard` がファイアウォールのルールを適用し終えるのを待ってから（適用は自動で、センサーはその後に起動します）、`scripts/verify-egress.sh` を実行します。センサーを公開する前に `.env`（ポート、`BIND_ADDR`）を確認してください。手動の場合:
+
+```bash
+cp .env.example .env && vi .env         # HP_VERSION=latest または X.Y.Z、ADMIN_PASSWORD、ポート
+export COMPOSE_FILE=docker-compose.release.yml
+docker compose pull && docker compose up -d
+./scripts/verify-egress.sh
+```
+
+- **バージョンの固定**: 本番では `HP_VERSION=1.2.0` のように固定すると、変更したときだけ更新されます。`latest` は `main` に追従します。`rules/` とスクリプトはチェックアウトから使うので、チェックアウトも同じタグにしてください。更新は `./scripts/install.sh --version <新しい版>`。
+- **既存のソースからの構成（`docker compose up -d --build`）からの切り替え**: compose のプロジェクト名とボリュームが同じなので、データはそのまま引き継がれます。一度 `docker compose -f docker-compose.release.yml up -d` を実行し（または `COMPOSE_FILE` を設定）、以後はそのファイルを使います。
+- **イメージを公開するには**: GHCR のパッケージは最初は非公開です。GitHub のプロフィール → **Packages** → 各 `obscura-attack-intelligence-*` パッケージ → **Package settings** → **Change visibility** → **Public**。同じ画面の **Manage Actions access** にこのリポジトリが *Write* で入っていること（このリポジトリのワークフローが作ったパッケージなら入っています）を確認し、**Connect repository** でリポジトリと関連付けます。非公開のまま使う場合は、`read:packages` 権限のトークンで `docker login ghcr.io` が必要です。
+- ワークフローより前に作られたリリース（例: `1.0.0`）にはイメージがありません。`latest` か、より新しいタグを使ってください。
+
 ### 外向き通信の遮断（自動）
 `egress-guard` サービスがスタックの起動のたびに遮断ルールを適用するので、**clone 後・再起動後・Docker / Docker Desktop の再起動後に手作業は不要**です。
 
@@ -266,6 +291,8 @@ scripts/egress-firewall.sh    外向き通信の遮断ルール（apply / remove
 scripts/egress-guard.sh       egress-guard サービスの起動スクリプト（適用と定期確認）
 scripts/Dockerfile.egress-guard  egress-guard サービスのイメージ
 scripts/verify-egress.sh      遮断の確認
+scripts/install.sh            GHCR のイメージからのインストール / 更新（docker-compose.release.yml）
+docker-compose.release.yml    ローカルでビルドせず、ビルド済みイメージを使う構成
 tests/                        堅牢性テスト（偽シェル、Web 解析、SMB/LDAP/WinRM パーサー）とエスケープのテスト
 ```
 

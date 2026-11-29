@@ -167,6 +167,31 @@ docker compose up -d --build
 ./scripts/verify-egress.sh
 ```
 
+### Installation from pre-built images (GHCR)
+GitHub Actions (`.github/workflows/docker-publish.yml`) publishes three images on every push to `main` and every release tag (`1.2.3` or `v1.2.3`):
+`ghcr.io/sixbyte/obscura-attack-intelligence-sensor`, `-admin` and `-egress-guard` (tags: `latest` = newest `main`, `X.Y.Z`, `X.Y`, `sha-…`).
+`docker-compose.release.yml` is the same stack as `docker-compose.yml`, but pulls these images instead of building them.
+
+```bash
+git clone https://github.com/sixbyte/Obscura-Attack-Intelligence.git obscura && cd obscura
+./scripts/install.sh                    # latest images
+./scripts/install.sh --version 1.2.0    # or pin a release (images, rules/ and scripts of that tag)
+```
+
+`install.sh` is idempotent: it switches the checkout to the requested release (skipped when there are local changes), creates `.env` from `.env.example` with a generated `ADMIN_PASSWORD` (existing values are never overwritten) and sets `HP_VERSION`, runs `docker compose pull` / `up -d` with `docker-compose.release.yml`, waits until `egress-guard` has applied the firewall rules (it does that automatically; the sensors only start after it) and runs `scripts/verify-egress.sh`. Review `.env` (ports, `BIND_ADDR`) before exposing the sensors. By hand:
+
+```bash
+cp .env.example .env && vi .env         # HP_VERSION=latest or X.Y.Z, ADMIN_PASSWORD, ports
+export COMPOSE_FILE=docker-compose.release.yml
+docker compose pull && docker compose up -d
+./scripts/verify-egress.sh
+```
+
+- **Pin a version** (`HP_VERSION=1.2.0`) on production hosts so an update only happens when you change it; `latest` follows `main`. Keep the checkout on the same tag, because `rules/` and the scripts are taken from it. Update: `./scripts/install.sh --version <new>`.
+- **Switching an existing source install** (`docker compose up -d --build`) to the images keeps all data: the compose project name and volumes are the same. Run `docker compose -f docker-compose.release.yml up -d` once (or set `COMPOSE_FILE`), and keep using that file afterwards.
+- **Making the images public**: GHCR packages start private. On GitHub open your profile → **Packages** → each `obscura-attack-intelligence-*` package → **Package settings** → **Change visibility** → **Public**. In the same page, **Manage Actions access** should list this repository with *Write* (it does when the package was created by this repository's workflow), and **Connect repository** links the package to the repository page. Private images need `docker login ghcr.io` with a token that has `read:packages`.
+- Releases created before the workflow existed (e.g. `1.0.0`) have no images; use `latest` or a newer tag.
+
 ### Egress blocking (automatic)
 The `egress-guard` service applies the egress rules every time the stack starts, so **no manual step is needed after cloning, rebooting or restarting Docker / Docker Desktop**.
 
@@ -267,6 +292,8 @@ scripts/egress-firewall.sh    egress-blocking firewall rules (apply / remove / s
 scripts/egress-guard.sh       entry point of the egress-guard service (apply + periodic re-check)
 scripts/Dockerfile.egress-guard  image for the egress-guard service
 scripts/verify-egress.sh      egress check
+scripts/install.sh            install / update from the GHCR images (docker-compose.release.yml)
+docker-compose.release.yml    the stack with pre-built images instead of local builds
 tests/                        robustness tests (fake shell, web analysis, SMB/LDAP/WinRM parsers) and escaping tests
 ```
 

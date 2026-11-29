@@ -4,13 +4,13 @@ name: Docker images
 #   ghcr.io/<owner>/<repo>-sensor        sensor + winsensor
 #   ghcr.io/<owner>/<repo>-admin         admin + rules-updater + enricher
 #   ghcr.io/<owner>/<repo>-egress-guard  egress-guard
-# Pull requests only build (nothing is pushed). The stack itself still builds locally with
+# docker-compose.release.yml runs these images. Pull requests only build (nothing is pushed). The stack itself still builds locally with
 # `docker compose up -d --build`; these images are an optional alternative.
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*.[0-9]*.[0-9]*"]   # v1.2.3 and 1.2.3 (image tag is 1.2.3 for both)
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -1,0 +1,280 @@
+# Release variant of docker-compose.yml: runs the images published by GitHub Actions to GHCR
+# instead of building them locally.  Everything else (hardening, networks, volumes, egress guard)
+# is identical - keep the two files in sync.
+#
+#   HP_VERSION=1.1.0  (in .env) pins a release tag; the default "latest" follows main
+#   docker compose -f docker-compose.release.yml pull
+#   docker compose -f docker-compose.release.yml up -d
+#
+# Obscura Attack Intelligence
+#   HTTP/HTTPS/SSH + SMB/LDAP/WinRM honeypot sensors + localhost-only admin UI
+#   (compose project name "honeypot" is kept so existing volumes/data stay attached)
+#   Configure via .env (see .env.example)
+name: honeypot
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true                     # read-only root filesystem
+  cap_drop: [ALL]                     # drop all Linux capabilities
+  security_opt:
+    - no-new-privileges:true          # block privilege escalation (setuid etc.)
+  pids_limit: 256
+  ulimits:
+    nofile: { soft: 8192, hard: 8192 }
+    core: 0
+  tmpfs:
+    - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # Owns the egress firewall rules (drops NEW outbound connections from the honeypot bridges).
+  # Runs in the Docker host's network namespace - on Docker Desktop that is the Docker VM -
+  # so the same setup works on Linux and macOS. The sensors start only after the rules are in place.
+  egress-guard:
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-egress-guard:${HP_VERSION:-latest}
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    tmpfs:
+      - /run:size=1m,mode=0755
+      - /tmp:size=1m,mode=1777,noexec,nosuid,nodev
+    environment:
+      EGRESS_CHECK_INTERVAL: ${EGRESS_CHECK_INTERVAL:-30}
+      ENRICH_DNS: ${ENRICH_DNS:-1.1.1.1,9.9.9.9}     # the only DNS servers the enricher may reach
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/egress-firewall.sh", "check"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+
+  sensor:
+    <<: *hardening
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-sensor:${HP_VERSION:-latest}
+    hostname: ${SSH_HOSTNAME:-srv01}
+    mem_limit: ${SENSOR_MEM_LIMIT:-512m}
+    cpus: ${SENSOR_CPUS:-1.0}
+    ports:
+      # host ports are configurable in .env (container ports are unprivileged)
+      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-80}:8080/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-443}:8443/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${SSH_PORT:-22}:2222/tcp"
+    environment:
+      SENSOR_NAME: ${SENSOR_NAME:-sensor-1}
+      ENABLE_HTTP: ${ENABLE_HTTP:-true}
+      ENABLE_HTTPS: ${ENABLE_HTTPS:-true}
+      ENABLE_SSH: ${ENABLE_SSH:-true}
+      HTTP_SERVER_HEADER: ${HTTP_SERVER_HEADER:-Apache/2.4.58 (Ubuntu)}
+      TLS_CN: ${TLS_CN:-localhost}
+      SSH_VERSION: ${SSH_VERSION:-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10}
+      SSH_HOSTNAME: ${SSH_HOSTNAME:-srv01}
+      SSH_AUTH_MODE: ${SSH_AUTH_MODE:-any}
+      SSH_MIN_ATTEMPTS: ${SSH_MIN_ATTEMPTS:-1}
+      MAX_CONNS_TOTAL: ${MAX_CONNS_TOTAL:-512}
+      MAX_CONNS_PER_IP: ${MAX_CONNS_PER_IP:-16}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
+      LOG_BACKUPS: ${LOG_BACKUPS:-5}
+      QUARANTINE: ${QUARANTINE:-true}
+      QUARANTINE_MAX_TOTAL: ${QUARANTINE_MAX_TOTAL:-209715200}
+    volumes:
+      - sensor-data:/data          # SSH host keys / TLS cert / quarantined samples
+      - sensor-logs:/data/logs     # event log (JSONL)
+    networks: [hp_sensor]
+    dns: [127.0.0.1]               # no name resolution (also blocks DNS-based egress)
+    depends_on:
+      egress-guard: { condition: service_healthy }   # fail closed: no sensor without egress rules
+
+  # SMB / LDAP / WinRM: isolated container, network and log (same image as the sensor)
+  winsensor:
+    <<: *hardening
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-sensor:${HP_VERSION:-latest}
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hp.winmain"]
+    hostname: ${WIN_HOSTNAME:-FS01}
+    mem_limit: ${WIN_MEM_LIMIT:-384m}
+    cpus: ${WIN_CPUS:-1.0}
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${SMB_PORT:-445}:4445/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${LDAP_PORT:-389}:10389/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${LDAPS_PORT:-636}:10636/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${WINRM_PORT:-5985}:5985/tcp"
+      - "${BIND_ADDR:-0.0.0.0}:${WINRMS_PORT:-5986}:5986/tcp"
+    environment:
+      SENSOR_NAME: ${WIN_SENSOR_NAME:-winsensor-1}
+      TLS_CN: ${WIN_HOSTNAME:-FS01}.${WIN_DNS_DOMAIN:-corp.local}
+      WIN_DOMAIN: ${WIN_DOMAIN:-CORP}
+      WIN_DNS_DOMAIN: ${WIN_DNS_DOMAIN:-corp.local}
+      WIN_HOSTNAME: ${WIN_HOSTNAME:-FS01}
+      ENABLE_SMB: ${ENABLE_SMB:-true}
+      ENABLE_LDAP: ${ENABLE_LDAP:-true}
+      ENABLE_LDAPS: ${ENABLE_LDAPS:-true}
+      ENABLE_WINRM: ${ENABLE_WINRM:-true}
+      ENABLE_WINRMS: ${ENABLE_WINRMS:-true}
+      SMB_AUTH_MODE: ${SMB_AUTH_MODE:-guest}
+      SMB_SHARES: ${SMB_SHARES:-C$$,ADMIN$$,Users,Public,Backup}
+      LDAP_BIND_MODE: ${LDAP_BIND_MODE:-any}
+      WINRM_AUTH_MODE: ${WINRM_AUTH_MODE:-any}
+      MAX_CONNS_TOTAL: ${MAX_CONNS_TOTAL:-512}
+      MAX_CONNS_PER_IP: ${MAX_CONNS_PER_IP:-16}
+      LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
+      LOG_BACKUPS: ${LOG_BACKUPS:-5}
+      QUARANTINE: ${QUARANTINE:-true}
+      QUARANTINE_MAX_TOTAL: ${QUARANTINE_MAX_TOTAL:-209715200}
+    volumes:
+      - win-data:/data
+      - win-logs:/data/logs
+    networks: [hp_win]
+    dns: [127.0.0.1]
+    depends_on:
+      sensor: { condition: service_started }         # same image as the sensor service
+      egress-guard: { condition: service_healthy }
+
+  admin:
+    <<: *hardening
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-admin:${HP_VERSION:-latest}
+    mem_limit: ${ADMIN_MEM_LIMIT:-512m}
+    cpus: ${ADMIN_CPUS:-1.0}
+    user: "10002:10002"
+    group_add: ["10001"]           # to read the sensor logs (group-readable)
+    ports:
+      # admin UI is published on host 127.0.0.1 only (never on external interfaces)
+      - "127.0.0.1:${ADMIN_PORT:-8088}:8000/tcp"
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_MAX_EVENTS: ${ADMIN_MAX_EVENTS:-0}
+      ADMIN_PUBLIC_PORT: ${ADMIN_PORT:-8088}
+      ADMIN_TZ: ${ADMIN_TZ:-Asia/Tokyo}
+      # LLM detection engineering over MCP (POST /mcp, bearer token)
+      MCP_ENABLED: ${MCP_ENABLED:-true}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      RULE_AUTO_APPROVE: ${RULE_AUTO_APPROVE:-false}
+      RULE_BACKTEST_EVENTS: ${RULE_BACKTEST_EVENTS:-20000}
+      RULE_NOISY_RATIO: ${RULE_NOISY_RATIO:-0.2}
+      RULES_REPO: ${RULES_REPO:-sixbyte/Obscura-Attack-Intelligence}
+      RULES_BRANCH: ${RULES_BRANCH:-main}
+      RULES_UPDATE_ENABLED: ${RULES_UPDATE_ENABLED:-true}
+      RULES_CONTRIB_REPO: ${RULES_CONTRIB_REPO:-}    # where "Contribute" opens pull requests (default: RULES_REPO)
+      ENRICH_ENABLED: ${ENRICH_ENABLED:-true}       # hand new source IPs to the enricher container
+    volumes:
+      - sensor-logs:/sensor/logs:ro   # logs mounted read-only
+      - win-logs:/sensor/winlogs:ro
+      - ./rules:/rules:ro             # official rules bundled with this checkout (installed after git pull)
+      - official-rules:/official      # active official rule set + backups (updated from the UI)
+      - rules-sync:/sync              # hand-off with the rules-updater container
+      - enrich-sync:/enrich           # hand-off with the enricher container
+      - admin-data:/data
+    networks: [hp_admin]
+    dns: [127.0.0.1]
+    depends_on:
+      sensor: { condition: service_started }
+      winsensor: { condition: service_started }
+      egress-guard: { condition: service_healthy }
+
+  # Fetches official rules from GitHub when "Check for updates" is pressed in the UI.
+  # Own network (hp-upd0) that the egress guard limits to outbound TCP 443; no published ports;
+  # it only writes staged files to the shared /sync volume - the admin UI validates and applies them.
+  rules-updater:
+    <<: *hardening
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-admin:${HP_VERSION:-latest}
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hpadmin.updater"]
+    user: "10002:10002"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      RULES_REPO: ${RULES_REPO:-sixbyte/Obscura-Attack-Intelligence}
+      RULES_BRANCH: ${RULES_BRANCH:-main}
+    volumes:
+      - rules-sync:/sync
+    networks: [hp_upd]
+    depends_on:
+      admin: { condition: service_started }          # same image as the admin service
+      egress-guard: { condition: service_healthy }
+
+  # Looks up source IPs (RDAP whois, reverse DNS, ASN, Tor exit) for the admin UI.
+  # Own network (hp-enr0) that the egress guard limits to outbound TCP 443 and DNS to ENRICH_DNS
+  # (no private/LAN addresses, not the host); no published ports; it only exchanges JSON files
+  # with the admin UI through the enrich-sync volume and is sent nothing but the IPs to look up.
+  enricher:
+    <<: *hardening
+    image: ${HP_IMAGE_PREFIX:-ghcr.io/sixbyte/obscura-attack-intelligence}-admin:${HP_VERSION:-latest}
+    entrypoint: ["/venv/bin/python", "-B", "-E", "-s", "-m", "hpadmin.enricher"]
+    user: "10002:10002"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      ENRICH_DNS: ${ENRICH_DNS:-1.1.1.1,9.9.9.9}
+      ENRICH_DELAY: ${ENRICH_DELAY:-2}             # seconds between two IP lookups (rate limit)
+    volumes:
+      - enrich-sync:/enrich
+    networks: [hp_enr]
+    dns: [127.0.0.1]               # no system resolver: lookups go only to ENRICH_DNS
+    depends_on:
+      admin: { condition: service_started }          # same image as the admin service
+      egress-guard: { condition: service_healthy }
+
+volumes:
+  sensor-data:
+  sensor-logs:
+  admin-data:
+  win-data:
+  win-logs:
+  official-rules:
+  rules-sync:
+  enrich-sync:
+
+networks:
+  # sensor network: no inter-container traffic, no NAT (masquerade) = no egress
+  hp_sensor:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-sensor0
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config: [{ subnet: "${SENSOR_SUBNET:-172.31.250.0/24}" }]
+  # SMB/LDAP/WinRM network: separate from the HTTP/SSH sensor and the admin UI, no NAT
+  hp_win:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-win0
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config: [{ subnet: "${WIN_SUBNET:-172.31.252.0/24}" }]
+  # rules-updater network: outbound HTTPS only (enforced by egress-guard), nothing else attached
+  hp_upd:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-upd0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${UPD_SUBNET:-172.31.253.0/24}" }]
+  # enricher network: outbound HTTPS + DNS to ENRICH_DNS only (enforced by egress-guard)
+  hp_enr:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-enr0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${ENR_SUBNET:-172.31.254.0/24}" }]
+  # admin network: separate from the sensors (not mutually reachable)
+  hp_admin:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hp-admin0
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config: [{ subnet: "${ADMIN_SUBNET:-172.31.251.0/24}" }]
