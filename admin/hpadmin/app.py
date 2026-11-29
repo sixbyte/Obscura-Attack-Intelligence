@@ -39,7 +39,7 @@ from aiohttp import web
 
 from .access import LOOPBACK_HOSTS, Access
 from .ingest import Ingestor, Store, _b64, _valid_ip
-from . import dashgeo, ipcat, settings
+from . import contribsel, dashgeo, ipcat, settings
 from .ipviews import IPViews, panel as ip_panel
 from . import webanalysis as wa
 from .mcp import MCPServer
@@ -424,6 +424,7 @@ class Views:
             top_url=top("url"), top_client=top("ssh_client"), recent_logins=recent_logins,
             top_ntlm_user=top("ntlm_user"), top_share=top("smb_share"), top_winrm=top("winrm_command"),
             retention=settings.get(self.db, "retention_days"), **dashgeo.panels(self.db, since, until),
+            contrib_banner=contribsel.banner(self.db),
         )
 
     def _chart(self, rng: dict, since: str, until: str) -> dict:

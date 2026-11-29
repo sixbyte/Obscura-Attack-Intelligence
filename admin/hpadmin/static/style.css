@@ -117,3 +117,4 @@ svg.stack{width:100%;height:16px;display:block}
 .stackrow{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:8px;margin:4px 0}
 .cf-search_engine{fill:#3fb87a}.cf-spoofed_crawler{fill:#c75050}.cf-scanner{fill:#4c9be8}.cf-research{fill:#8f7be8}
 .cf-tor{fill:#c76bd6}.cf-cloud{fill:#6b7385}.cf-unknown{fill:#3a4150}
+.contribbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}.contribbar span{flex:1;min-width:260px}

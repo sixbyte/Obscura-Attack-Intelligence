@@ -11,7 +11,7 @@ from aiohttp import web
 
 import yaml
 
-from . import contrib, datadelete, detect, officialset, settings
+from . import contrib, contribsel, datadelete, detect, officialset, settings
 from .rules import LEVELS, TEMPLATE, RuleError, dump_rule
 
 PAGE = 50
@@ -41,6 +41,9 @@ class RuleViews:
             web.get("/rules", self.rules),
             web.get("/rules/new", self.new_form),
             web.get("/rules/updates", self.updates),
+            web.get("/rules/contribute", self.contribute),
+            web.post("/rules/contribute", self.contribute_post),
+            web.post("/rules/contribute/banner", self.contribute_banner),
             web.post("/rules/updates/check", self.updates_check),
             web.post("/rules/updates/apply", self.updates_apply),
             web.post("/rules/updates/rollback", self.updates_rollback),
@@ -245,6 +248,56 @@ class RuleViews:
         name = x["path"].rsplit("/", 1)[-1]
         return web.Response(body=x["yaml"].encode(), content_type="application/x-yaml", charset="utf-8",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    # ------------------------------------------- contribute several local rules
+    async def contribute(self, request: web.Request, flash: str = "", selected: list | None = None):
+        rules = contribsel.eligible(self.rw)
+        sel = set(selected) if selected is not None else {r["id"] for r in rules}
+        marked = [dict(r, **contribsel.states(self.rw).get(r["id"], {})) for r in
+                  map(dict, self.q("""SELECT r.id, r.title, r.level, r.service FROM rules r JOIN rule_contrib c
+                                      ON c.rule_id = r.id WHERE r.source != 'official' ORDER BY c.at DESC LIMIT 100"""))]
+        return self.v.render("contribute.html", rules=rules, sel=sel, marked=marked,
+                             flash=flash or request.query.get("msg", "")[:200], nav="rules")
+
+    async def contribute_post(self, request: web.Request):
+        form = await request.post()
+        ids = [i for i in form.getall("id", [])[:500] if isinstance(i, str) and len(i) == 36]
+        action = str(form.get("action", ""))
+        valid = {r["id"] for r in contribsel.eligible(self.rw)}
+        if action == "reset":
+            rid = str(form.get("rid", ""))[:36]
+            with self.lock:
+                contribsel.reset(self.rw, rid)
+            raise web.HTTPSeeOther("/rules/contribute?" + urlencode({"msg": "The rule is offered for contribution again."}))
+        ids = [i for i in ids if i in valid]
+        if not ids:
+            return await self.contribute(request, "Select at least one rule.", selected=[])
+        if action in ("submitted", "dismissed"):
+            with self.lock:
+                n = contribsel.mark(self.rw, ids, action, self.admin_user)
+            keep = [i for i in form.getall("keep", [])[:500] if i in valid and i not in ids]
+            if keep:  # marked one rule on the pull-request page: show the rest again
+                return await self.contribute_pr(request, keep, flash=f"{n} rule(s) marked as submitted.")
+            what = "marked as already submitted" if action == "submitted" else "will not be offered again"
+            raise web.HTTPSeeOther("/rules/contribute?" + urlencode({"msg": f"{n} rule(s) {what}."}))
+        if action == "pr":
+            return await self.contribute_pr(request, ids)
+        raise web.HTTPBadRequest(text="unknown action")
+
+    async def contribute_pr(self, request: web.Request, ids: list[str], flash: str = ""):
+        """Pull request for the selected rules (one 'new file' link per rule; see contribute_pr.html)."""
+        items = []
+        for rid in ids:
+            x = self._export(rid)
+            x["pr"] = contrib_pr_link(x) if "error" not in x else None
+            items.append(x)
+        return self.v.render("contribute_pr.html", items=items, ids=ids, flash=flash, nav="rules")
+
+    async def contribute_banner(self, request: web.Request):
+        form = await request.post()
+        with self.lock:
+            contribsel.hide_banner(self.rw, str(form.get("sig", "")))
+        raise web.HTTPSeeOther("/")
 
     # ------------------------------------------------- official rule updates
     async def updates(self, request: web.Request, flash: str = ""):

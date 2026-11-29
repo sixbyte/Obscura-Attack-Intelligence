@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Contribute local rules <small>send detections you wrote (or an LLM proposed) to the official rule set</small></h2>
+{% if flash %}<div class="card okbox">{{ flash|vis(200) }}</div>{% endif %}
+<p class="muted">Listed: enabled local rules that were not contributed yet. Rules already in the official set (same id or the same detection logic) are left out automatically after a <code>git pull</code> / rule update.</p>
+<form method="post" action="/rules/contribute">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <table class="grid">
+    <tr><th></th><th>Title</th><th>Level</th><th>Service</th><th>Hits</th><th>Last hit</th><th>Created</th><th>Source</th></tr>
+    {% for r in rules %}
+    <tr><td><input type="checkbox" name="id" value="{{ r.id }}" {{ 'checked' if r.id in sel else '' }} aria-label="select {{ r.title }}"></td>
+        <td><a href="/rules/{{ r.id }}">{{ r.title|vis(120) }}</a></td><td><span class="lvl lvl-{{ r.level }}">{{ r.level }}</span></td>
+        <td>{{ r.service }}</td><td>{{ r.hits }}</td><td class="nw">{{ r.last_hit|lt if r.last_hit else '—' }}</td>
+        <td class="nw">{{ r.created|lt if r.created else '' }}</td><td>{{ r.source }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">Nothing to contribute — every enabled local rule is upstream, submitted or skipped.</td></tr>{% endfor %}
+  </table>
+  {% if rules %}<p>
+    <button class="ok" name="action" value="pr">Create PR with selected</button>
+    <button name="action" value="submitted">Mark selected as already submitted</button>
+    <button name="action" value="dismissed">Don't ask again for selected</button>
+  </p>
+  <p class="muted small">Untick rules you do not want to share. Every rule is checked like CI (syntax, embedded tests, no captured IPs / credentials / hashes) before a pull request is offered. The admin UI holds no GitHub token: your browser opens GitHub, where you confirm the pull request.</p>{% endif %}
+</form>
+{% if marked %}
+<section class="card"><h3>Submitted or skipped</h3>
+<table class="grid"><tr><th>Title</th><th>State</th><th>When</th><th></th></tr>
+{% for m in marked %}<tr><td><a href="/rules/{{ m.id }}">{{ m.title|vis(120) }}</a></td><td>{{ 'submitted' if m.state == 'submitted' else "don't ask again" }}</td>
+  <td class="nw">{{ m.at|lt }}</td>
+  <td><form method="post" action="/rules/contribute" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="rid" value="{{ m.id }}"><button name="action" value="reset">Offer again</button></form></td></tr>{% endfor %}
+</table></section>{% endif %}
+{% endblock %}

@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.parse import unquote_plus, urlsplit
 
-from . import datadelete, detect, ipcat, settings
+from . import contribsel, datadelete, detect, ipcat, settings
 
 PURGE_INTERVAL = 3600  # seconds between automatic retention runs
 ENRICH_DIR = os.environ.get("ENRICH_SYNC_DIR", "/enrich")
@@ -157,6 +157,7 @@ class Store:
                 conn.execute(f"ALTER TABLE ip_stats ADD COLUMN {col} INTEGER DEFAULT 0")
         detect.init(conn)
         datadelete.init(conn)
+        contribsel.init(conn)
         ipcat.init(conn)
         conn.commit()
         conn.close()

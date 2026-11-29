@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Pull requests for {{ items|length }} rule(s) <small>one pull request per rule</small></h2>
+{% if flash %}<div class="card okbox">{{ flash|vis(200) }}</div>{% endif %}
+<p class="muted">Each link opens GitHub's "new file" page with the rule filled in (sign in to GitHub in this browser; if you are not a collaborator GitHub forks the repository and you choose <b>Propose new file</b> → <b>Create pull request</b>). When done, mark the rules as submitted so the Dashboard stops asking.</p>
+<table class="grid">
+  <tr><th>Rule</th><th>File</th><th>Checks</th><th></th></tr>
+  {% for x in items %}<tr>
+    <td>{% if x.row is defined %}<a href="/rules/{{ x.row.id }}">{{ x.row.title|vis(100) }}</a>{% endif %}</td>
+    <td><code>{{ x.path|vis if x.path is defined else '' }}</code></td>
+    <td>{% if x.error is defined %}✗ {{ x.error|vis(200) }}
+        {% elif x.findings or x.errors %}✗ not shareable yet:{% for f in x.findings + x.errors %}<br><small>{{ f|vis(300) }}</small>{% endfor %}
+        {% else %}✓ passed{% endif %}</td>
+    <td class="nw">{% if x.pr and x.pr.ok %}<a class="btn" href="{{ x.pr.url }}" target="_blank" rel="noopener noreferrer">Open PR ↗</a>{% if not x.pr.prefilled %}<br><small class="muted">too long to pre-fill: copy it from the <a href="/rules/{{ x.row.id }}/export" target="_blank" rel="noopener noreferrer">export page</a></small>{% endif %}
+        {% elif x.row is defined %}<a href="/rules/{{ x.row.id }}/export">fix on the export page</a>{% endif %}
+        {% if x.row is defined %}<form method="post" action="/rules/contribute" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ x.row.id }}">{% for i in ids %}<input type="hidden" name="keep" value="{{ i }}">{% endfor %}<button name="action" value="submitted">Mark as submitted</button></form>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+<form method="post" action="/rules/contribute"><input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for i in ids %}<input type="hidden" name="id" value="{{ i }}">{% endfor %}
+  <p><button class="ok" name="action" value="submitted">Mark all listed as submitted</button> <a href="/rules/contribute">Back</a></p>
+</form>
+{% endblock %}

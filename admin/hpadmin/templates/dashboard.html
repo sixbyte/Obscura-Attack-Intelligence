@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% from "_macros.html" import toplist %}
 {% block body %}
+{% if contrib_banner %}<div class="card warnbox contribbar">
+  <span><b>{{ contrib_banner.count }} local rule{{ 's' if contrib_banner.count != 1 else '' }}</b> {{ "hasn't" if contrib_banner.count == 1 else "haven't" }} been contributed to the official rule set yet. Share {{ 'it' if contrib_banner.count == 1 else 'them' }} so other installations detect the same attacks.</span>
+  <a class="btn" href="/rules/contribute">Send as pull request</a>
+  <form method="post" action="/rules/contribute/banner" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="sig" value="{{ contrib_banner.signature }}"><button title="hide until the set of rules changes">Not now</button></form>
+</div>{% endif %}
 <div class="chips">
   <span class="sep">Period:</span>
   {% for k, v in ranges.items() %}<a href="/?range={{ k }}" class="{{ 'on' if rng.key == k else '' }}">{{ v[0] }}</a>{% endfor %}
