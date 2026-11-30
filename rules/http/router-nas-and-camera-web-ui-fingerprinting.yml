@@ -1,0 +1,55 @@
+title: Router, NAS and camera web UI fingerprinting
+id: 202a4f80-8404-4999-bc53-674a453cb67b
+status: experimental
+description: 'Requests for files that identify a specific embedded device web UI: OpenWrt/TP-Link LuCI (;stok= session path,
+  the CVE-2023-1389 entry point), MikroTik WebFig, Zyxel firewall zld_product_spec.js, QNAP authLogin.cgi and PTZOptics cameras.
+  Botnets and exploit scanners fingerprint devices this way before sending model-specific exploits. Reconnaissance only.
+
+  '
+author: obscura
+date: 2026-11-30
+logsource:
+  product: obscura
+  service: http
+  category: request
+detection:
+  sel:
+    path_decoded|re: ^/(cgi-bin/luci/;stok=|webfig/|ext-js/app/common/zld_product_spec\.js|cgi-bin/authlogin\.cgi|css/images/ptzoptics_)
+  condition: sel
+falsepositives:
+- none expected on a honeypot
+level: low
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+tests:
+  match:
+  - proto: http
+    event: request
+    method: GET
+    path: /cgi-bin/luci/;stok=/locale
+  - proto: http
+    event: request
+    method: GET
+    path: /webfig/
+  - proto: http
+    event: request
+    method: GET
+    path: /ext-js/app/common/zld_product_spec.js
+  - proto: http
+    event: request
+    method: GET
+    path: /cgi-bin/authLogin.cgi
+  - proto: http
+    event: request
+    method: GET
+    path: /css/images/PTZOptics_powerby.png
+  nomatch:
+  - proto: http
+    event: request
+    method: GET
+    path: /cgi-bin/luci
+  - proto: http
+    event: request
+    method: GET
+    path: /css/images/logo.png
