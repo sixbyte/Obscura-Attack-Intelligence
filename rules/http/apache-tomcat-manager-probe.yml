@@ -1,0 +1,42 @@
+title: Apache Tomcat Manager probe
+id: 1b6b3142-622a-42a7-919d-d2411d219427
+status: experimental
+description: 'Requests for the Tomcat Manager or Host Manager applications (HTML, text or status interface). Scanners look
+  for them to brute-force manager credentials and deploy a malicious WAR file. Reconnaissance only - no CVE is asserted.
+
+  '
+author: obscura
+date: 2026-11-30
+logsource:
+  product: obscura
+  service: http
+  category: request
+detection:
+  sel:
+    path_decoded|re: ^/(manager|host-manager)/(html|text|status|jmxproxy)(/|$)
+  condition: sel
+falsepositives:
+- none expected on a honeypot
+level: low
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+tests:
+  match:
+  - proto: http
+    event: request
+    method: GET
+    path: /manager/text/list
+  - proto: http
+    event: request
+    method: GET
+    path: /manager/html
+  - proto: http
+    event: request
+    method: GET
+    path: /host-manager/html
+  nomatch:
+  - proto: http
+    event: request
+    method: GET
+    path: /docs/manager-howto.html
