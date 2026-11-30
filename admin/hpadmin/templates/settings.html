@@ -20,6 +20,27 @@
      <span class="muted">— default 2 weeks</span></p>
   <p><button class="ok">Save</button></p>
 </form>
+<section class="card" id="sensor"><h3>Sensor disguise (HTTP / SSH)</h3>
+{% if sensor_saved %}<div class="card okbox">Saved. The sensor picks the new settings up within a few seconds (no restart).</div>{% endif %}
+{% for e in sensor_errors %}<div class="warn">{{ e }}</div>{% endfor %}
+<form method="post" action="/settings/sensor">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p><b>Web decoy</b> <span class="muted">— what HTTP/HTTPS visitors see. Every request is still logged; login forms only ever show "incorrect password".</span></p>
+  {% for k, label in decoys.items() %}
+  <p style="margin:4px 0"><label><input type="radio" name="web_decoy" value="{{ k }}" {{ 'checked' if sensor.web_decoy == k else '' }}> {{ label }}</label>
+    {% if sensor_defaults.web_decoy == k %}<span class="muted small">(.env default)</span>{% endif %}</p>
+  {% endfor %}
+  <p class="muted small">The site / company name on the pages comes from <code>WEB_SITE_NAME</code> in <code>.env</code>.</p>
+  <p><b>SSH login succeeds after</b>
+    <input type="number" name="ssh_min_attempts" value="{{ sensor.ssh_min_attempts }}" min="1" max="{{ max_attempts }}" style="width:4em"> to
+    <input type="number" name="ssh_max_attempts" value="{{ sensor.ssh_max_attempts }}" min="1" max="{{ max_attempts }}" style="width:4em"> password attempts
+    <span class="muted">— .env default {{ sensor_defaults.ssh_min_attempts }}–{{ sensor_defaults.ssh_max_attempts }}</span></p>
+  <p class="muted small">Each source IP gets a random number in this range (counted across its connections for an hour), so it keeps sending passwords before one "works"; that credential then keeps working for the IP. 1–1 = the first attempt succeeds. Only applies with <code>SSH_AUTH_MODE=any</code> or <code>list</code>.
+    On Docker Desktop all clients appear with the same gateway address, so they share one counter.</p>
+  <p class="muted small">{% if sensor.from_file %}Active: set here.{% else %}Active: .env defaults (nothing saved here yet).{% endif %}</p>
+  <p><button class="ok">Save sensor settings</button></p>
+</form>
+</section>
 <section class="card" id="access"><h3>Admin UI access</h3>
 {% if access_saved %}<div class="card okbox">Allowlist saved.</div>{% endif %}
 {% for e in access_errors %}<div class="warn">{{ e }}</div>{% endfor %}

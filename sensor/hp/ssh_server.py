@@ -2,6 +2,10 @@
 
 * every authentication attempt (password / public key / keyboard-interactive)
   is logged; login policy is configurable
+* with SSH_MIN_ATTEMPTS < SSH_MAX_ATTEMPTS each source IP gets in after a random
+  number of password attempts (counted across its connections), so scanners keep
+  sending credentials before they "find" a working one; the accepted credential
+  then keeps working for that IP
 * SFTP, SCP, port forwarding (local + remote), agent and X11 forwarding are
   all refused (attempts are logged as IOCs)
 * sessions are served by the emulated shell in ``fakeshell`` - nothing is
@@ -12,8 +16,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import random
 import time
 import uuid
+from collections import OrderedDict
 
 import asyncssh
 
@@ -48,6 +54,54 @@ def _load_creds() -> set[tuple[str, str]]:
     return creds
 
 
+class AttemptTracker:
+    """Per source IP password-attempt counter with a random success threshold.
+
+    Bounded in memory (oldest IPs are dropped) and forgotten after ``window`` seconds
+    without attempts.  The threshold is drawn with the system RNG, so it cannot be
+    predicted from earlier sessions.
+    """
+
+    MAX_IPS = 20000
+    MAX_ACCEPTED = 8
+
+    def __init__(self, window: int, rng: random.Random | None = None) -> None:
+        self.window = window
+        self.rng = rng or random.SystemRandom()
+        self.ips: OrderedDict[str, dict] = OrderedDict()
+
+    def _state(self, ip: str, lo: int, hi: int, now: float) -> dict:
+        st = self.ips.get(ip)
+        if st is None or now - st["last"] > self.window:
+            st = {"count": 0, "need": self.rng.randint(lo, hi), "last": now, "accepted": []}
+        self.ips[ip] = st
+        self.ips.move_to_end(ip)
+        while len(self.ips) > self.MAX_IPS:
+            self.ips.popitem(last=False)
+        return st
+
+    def attempt(self, ip: str, cred: tuple[str, str], lo: int, hi: int, require=None,
+                now: float | None = None) -> tuple[bool, int, int]:
+        """Count one attempt.  Returns (success, attempt number for this IP, attempts needed).
+
+        ``require`` (optional predicate on the credential) must also hold for success
+        (SSH_AUTH_MODE=list); it does not start a new round.
+        """
+        now = time.monotonic() if now is None else now
+        st = self._state(ip, lo, max(lo, hi), now)
+        st["last"] = now
+        if cred in st["accepted"]:
+            return True, st["count"], st["need"]
+        st["count"] += 1
+        count, need = st["count"], st["need"]
+        if count < need or (require is not None and not require(cred)):
+            return False, count, need
+        st["accepted"] = (st["accepted"] + [cred])[-self.MAX_ACCEPTED:]
+        # a different credential from the same IP has to go through a new random round
+        st["count"], st["need"] = 0, self.rng.randint(lo, max(lo, hi))
+        return True, count, need
+
+
 def ensure_host_keys(cfg: Config) -> list[str]:
     kdir = os.path.join(cfg.data_dir, "ssh")
     os.makedirs(kdir, mode=0o700, exist_ok=True)
@@ -63,13 +117,22 @@ def ensure_host_keys(cfg: Config) -> list[str]:
 
 
 class SSHHoneypot:
-    def __init__(self, cfg: Config, log: EventLog, limiter: ConnLimiter, quarantine: Quarantine) -> None:
+    def __init__(self, cfg: Config, log: EventLog, limiter: ConnLimiter, quarantine: Quarantine,
+                 control=None) -> None:
         self.cfg = cfg
         self.log = log
         self.limiter = limiter
         self.quarantine = quarantine
+        self.control = control
         self.base_fs = build_base(cfg.ssh_hostname)
         self.creds = _load_creds() if cfg.ssh_auth_mode == "list" else set()
+        self.tracker = AttemptTracker(cfg.ssh_attempt_window)
+
+    def attempt_range(self) -> tuple[int, int]:
+        if self.control is not None:
+            v = self.control.values()
+            return v["ssh_min_attempts"], v["ssh_max_attempts"]
+        return self.cfg.ssh_min_attempts, self.cfg.ssh_max_attempts
 
     async def start(self):
         keys = ensure_host_keys(self.cfg)
@@ -106,6 +169,8 @@ class _Server(asyncssh.SSHServer):
         self.src_port = 0
         self.dst_port = 0
         self.attempts = 0
+        self.ip_attempt: int | None = None
+        self.needed: int | None = None
         self.username = ""
         self.password = None
         self.acquired = False
@@ -172,17 +237,24 @@ class _Server(asyncssh.SSHServer):
     def _decide(self, username: str, password: str) -> bool:
         cfg = self.hp.cfg
         self.attempts += 1
+        self.ip_attempt = self.needed = None
         if cfg.ssh_auth_mode == "none":
             return False
-        if self.attempts < cfg.ssh_min_attempts:
-            return False
-        if cfg.ssh_auth_mode == "list":
-            return (username, password) in self.hp.creds
-        return True
+        lo, hi = self.hp.attempt_range()
+        require = (lambda c: c in self.hp.creds) if cfg.ssh_auth_mode == "list" else None
+        ok, self.ip_attempt, self.needed = self.hp.tracker.attempt(
+            self.src_ip, (username[:256], password[:256]), lo, hi, require)
+        return ok
+
+    def _auth_fields(self) -> dict:
+        if self.ip_attempt is None:
+            return {}
+        return {"ip_attempt": self.ip_attempt, "attempts_needed": self.needed}
 
     def validate_password(self, username: str, password: str) -> bool:
         ok = self._decide(username, password)
-        self.emit("auth_password", username=username, password=password, success=ok, attempt=self.attempts)
+        self.emit("auth_password", username=username, password=password, success=ok, attempt=self.attempts,
+                  **self._auth_fields())
         if ok:
             self.username, self.password = username[:64], password
         return ok
@@ -195,7 +267,8 @@ class _Server(asyncssh.SSHServer):
         if isinstance(pw, bytes):
             pw = pw.decode("utf-8", "backslashreplace")
         ok = self._decide(username, pw)
-        self.emit("auth_password", username=username, password=pw, success=ok, attempt=self.attempts, method="keyboard-interactive")
+        self.emit("auth_password", username=username, password=pw, success=ok, attempt=self.attempts,
+                  method="keyboard-interactive", **self._auth_fields())
         if ok:
             self.username, self.password = username[:64], pw
         return ok

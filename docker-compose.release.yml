@@ -81,6 +81,9 @@ services:
       SSH_HOSTNAME: ${SSH_HOSTNAME:-srv01}
       SSH_AUTH_MODE: ${SSH_AUTH_MODE:-any}
       SSH_MIN_ATTEMPTS: ${SSH_MIN_ATTEMPTS:-1}
+      SSH_MAX_ATTEMPTS: ${SSH_MAX_ATTEMPTS:-}        # empty = same as SSH_MIN_ATTEMPTS
+      WEB_DECOY: ${WEB_DECOY:-apache}               # apache | wordpress | portal | admin (Settings page overrides)
+      WEB_SITE_NAME: ${WEB_SITE_NAME:-Halcyon Systems}
       MAX_CONNS_TOTAL: ${MAX_CONNS_TOTAL:-512}
       MAX_CONNS_PER_IP: ${MAX_CONNS_PER_IP:-16}
       LOG_MAX_BYTES: ${LOG_MAX_BYTES:-52428800}
@@ -90,6 +93,7 @@ services:
     volumes:
       - sensor-data:/data          # SSH host keys / TLS cert / quarantined samples
       - sensor-logs:/data/logs     # event log (JSONL)
+      - sensor-control:/control:ro # runtime settings from the admin UI (web decoy, SSH attempts)
     networks: [hp_sensor]
     dns: [127.0.0.1]               # no name resolution (also blocks DNS-based egress)
     depends_on:
@@ -171,6 +175,10 @@ services:
       RULES_UPDATE_ENABLED: ${RULES_UPDATE_ENABLED:-true}
       RULES_CONTRIB_REPO: ${RULES_CONTRIB_REPO:-}    # where "Contribute" opens pull requests (default: RULES_REPO)
       ENRICH_ENABLED: ${ENRICH_ENABLED:-true}       # hand new source IPs to the enricher container
+      # sensor defaults, shown on the Settings page until something is saved there
+      WEB_DECOY: ${WEB_DECOY:-apache}
+      SSH_MIN_ATTEMPTS: ${SSH_MIN_ATTEMPTS:-1}
+      SSH_MAX_ATTEMPTS: ${SSH_MAX_ATTEMPTS:-}
     volumes:
       - sensor-logs:/sensor/logs:ro   # logs mounted read-only
       - win-logs:/sensor/winlogs:ro
@@ -178,6 +186,7 @@ services:
       - official-rules:/official      # active official rule set + backups (updated from the UI)
       - rules-sync:/sync              # hand-off with the rules-updater container
       - enrich-sync:/enrich           # hand-off with the enricher container
+      - sensor-control:/control       # sensor settings written by the Settings page (read-only in the sensor)
       - admin-data:/data
     networks: [hp_admin]
     dns: [127.0.0.1]
@@ -239,6 +248,7 @@ volumes:
   official-rules:
   rules-sync:
   enrich-sync:
+  sensor-control:
 
 networks:
   # sensor network: no inter-container traffic, no NAT (masquerade) = no egress

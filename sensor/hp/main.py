@@ -8,6 +8,8 @@ import resource
 import signal
 
 from . import config
+from .control import Control
+from .decoys import DECOYS
 from .eventlog import EventLog, ConnLimiter, Quarantine
 from .web import WebHoneypot
 from .ssh_server import SSHHoneypot
@@ -25,12 +27,17 @@ async def amain() -> None:
     log = EventLog(cfg)
     limiter = ConnLimiter(cfg)
     quarantine = Quarantine(cfg)
+    # runtime settings from the admin UI (read-only volume); the environment gives the defaults
+    control = Control({"web_decoy": cfg.web_decoy, "ssh_min_attempts": cfg.ssh_min_attempts,
+                       "ssh_max_attempts": cfg.ssh_max_attempts}, DECOYS)
     servers = []
-    servers += await WebHoneypot(cfg, log, limiter, quarantine).start()
+    servers += await WebHoneypot(cfg, log, limiter, quarantine, control).start()
     if cfg.enable_ssh:
-        servers.append(await SSHHoneypot(cfg, log, limiter, quarantine).start())
+        servers.append(await SSHHoneypot(cfg, log, limiter, quarantine, control).start())
+    cv = control.values()
     log.emit("sensor", "start", http=cfg.enable_http and cfg.http_port, https=cfg.enable_https and cfg.https_port,
-             ssh=cfg.enable_ssh and cfg.ssh_port, ssh_auth_mode=cfg.ssh_auth_mode)
+             ssh=cfg.enable_ssh and cfg.ssh_port, ssh_auth_mode=cfg.ssh_auth_mode, web_decoy=cv["web_decoy"],
+             ssh_attempts=[cv["ssh_min_attempts"], cv["ssh_max_attempts"]])
     print(f"[sensor] listening http={cfg.http_port} https={cfg.https_port} ssh={cfg.ssh_port}", flush=True)
 
     stop = asyncio.Event()

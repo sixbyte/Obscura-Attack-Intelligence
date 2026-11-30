@@ -46,11 +46,15 @@ class Config:
     http_log_body_bytes: int
     http_timeout: int
     tls_cn: str
+    web_decoy: str      # apache | wordpress | portal | admin (default when the admin UI set nothing)
+    web_site_name: str  # site / company name shown on the decoy pages
     # SSH
     ssh_version: str
     ssh_hostname: str
     ssh_auth_mode: str  # any | list | none
     ssh_min_attempts: int
+    ssh_max_attempts: int  # each source IP succeeds after a random number of attempts in [min, max]
+    ssh_attempt_window: int  # seconds an IP's attempt count is remembered across connections
     ssh_login_timeout: int
     ssh_idle_timeout: int
     ssh_max_session: int
@@ -72,6 +76,10 @@ def load() -> Config:
     auth_mode = _str("SSH_AUTH_MODE", "any").lower()
     if auth_mode not in ("any", "list", "none"):
         auth_mode = "any"
+    web_decoy = _str("WEB_DECOY", "apache", 32).lower()
+    if web_decoy not in ("apache", "wordpress", "portal", "admin"):
+        web_decoy = "apache"
+    min_att = _int("SSH_MIN_ATTEMPTS", 1, 1, 20)
     return Config(
         sensor_name=_str("SENSOR_NAME", "sensor-1", 64),
         data_dir=_str("DATA_DIR", "/data"),
@@ -87,10 +95,14 @@ def load() -> Config:
         http_log_body_bytes=_int("HTTP_LOG_BODY_BYTES", 16 * 1024, 0, 256 * 1024),
         http_timeout=_int("HTTP_TIMEOUT", 15, 2, 120),
         tls_cn=_str("TLS_CN", "localhost", 64),
+        web_decoy=web_decoy,
+        web_site_name=_str("WEB_SITE_NAME", "Halcyon Systems", 64),
         ssh_version=_str("SSH_VERSION", "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10", 128),
         ssh_hostname=_str("SSH_HOSTNAME", "srv01", 64),
         ssh_auth_mode=auth_mode,
-        ssh_min_attempts=_int("SSH_MIN_ATTEMPTS", 1, 1, 20),
+        ssh_min_attempts=min_att,
+        ssh_max_attempts=max(min_att, _int("SSH_MAX_ATTEMPTS", min_att, 1, 20)),
+        ssh_attempt_window=_int("SSH_ATTEMPT_WINDOW", 3600, 60, 86400),
         ssh_login_timeout=_int("SSH_LOGIN_TIMEOUT", 60, 5, 600),
         ssh_idle_timeout=_int("SSH_IDLE_TIMEOUT", 300, 10, 3600),
         ssh_max_session=_int("SSH_MAX_SESSION", 1800, 30, 86400),

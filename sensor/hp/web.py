@@ -1,9 +1,11 @@
 """HTTP / HTTPS honeypot.
 
 A deliberately tiny, hand-rolled HTTP/1.x reader: it never interprets the
-request (no file serving, no routing, no templating of attacker data) and
-answers *every* request with ``200 OK``.  All reads are bounded in size and
-time.  Raw non-HTTP payloads are logged as well.
+request beyond picking one of the pre-rendered pages of the active decoy site
+(see ``decoys``: no file serving, no templating of attacker data), and answers
+unknown paths with the decoy's main page and ``200 OK``.  The decoy can be
+switched at runtime from the admin UI (read-only ``control`` file).  All reads
+are bounded in size and time.  Raw non-HTTP payloads are logged as well.
 """
 from __future__ import annotations
 
@@ -11,20 +13,17 @@ import asyncio
 import datetime as _dt
 import hashlib
 import os
+import secrets
 import ssl
 import uuid
 from email.utils import formatdate
 from urllib.parse import urlsplit, parse_qsl
 
 from .config import Config
+from .decoys import DECOYS, DecoySite, Page
 from .eventlog import EventLog, ConnLimiter, Quarantine, b64_preview
 
-DEFAULT_BODY = b"""<!DOCTYPE html>
-<html><head><title>Apache2 Ubuntu Default Page: It works</title></head>
-<body><h1>It works!</h1>
-<p>This is the default welcome page used to test the correct operation of the
-Apache2 server after installation on Ubuntu systems.</p></body></html>
-"""
+STATUS_TEXT = {200: "OK", 302: "Found", 401: "Unauthorized"}
 
 HTTP_METHOD_CHARS = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ-_")
 
@@ -76,16 +75,24 @@ def ensure_tls_cert(cfg: Config) -> tuple[str, str]:
 
 
 class WebHoneypot:
-    def __init__(self, cfg: Config, log: EventLog, limiter: ConnLimiter, quarantine: Quarantine) -> None:
+    def __init__(self, cfg: Config, log: EventLog, limiter: ConnLimiter, quarantine: Quarantine,
+                 control=None) -> None:
         self.cfg = cfg
         self.log = log
         self.limiter = limiter
         self.quarantine = quarantine
-        self.body = DEFAULT_BODY
+        self.control = control
+        apache_body = None
         custom = os.environ.get("HTTP_RESPONSE_FILE", "")
         if custom and os.path.isfile(custom) and os.path.getsize(custom) <= 1024 * 1024:
             with open(custom, "rb") as fh:
-                self.body = fh.read()
+                apache_body = fh.read()
+        # every decoy is rendered once up front; switching only changes which one is used
+        self.sites = {name: DecoySite(name, cfg.web_site_name, cfg.ssh_hostname, apache_body) for name in DECOYS}
+
+    def site(self) -> DecoySite:
+        name = self.control.get("web_decoy") if self.control is not None else self.cfg.web_decoy
+        return self.sites.get(name) or self.sites["apache"]
 
     # ------------------------------------------------------------------ TLS
     def ssl_context(self) -> ssl.SSLContext:
@@ -187,16 +194,21 @@ class WebHoneypot:
             if wire > cap + 64 * 1024:
                 return bytes(body), wire, False
 
-    def _response(self, keep_head_only: bool) -> bytes:
-        body = b"" if keep_head_only else self.body
-        head = (
-            "HTTP/1.1 200 OK\r\n"
-            f"Date: {formatdate(usegmt=True)}\r\n"
-            f"Server: {self.cfg.http_server_header}\r\n"
-            "Content-Type: text/html; charset=UTF-8\r\n"
-            f"Content-Length: {len(self.body)}\r\n"
-            "Connection: close\r\n\r\n"
-        ).encode("ascii", "replace")
+    def _response(self, keep_head_only: bool, page: Page | None = None) -> bytes:
+        page = page or self.site().default
+        body = b"" if keep_head_only else page.body
+        lines = [
+            f"HTTP/1.1 {page.status} {STATUS_TEXT.get(page.status, 'OK')}",
+            f"Date: {formatdate(usegmt=True)}",
+            f"Server: {self.cfg.http_server_header}",
+            f"Content-Type: {page.ctype}",
+            f"Content-Length: {len(page.body)}",
+        ]
+        lines += [f"{k}: {v}" for k, v in page.headers]
+        if page.session_cookie:
+            lines.append(f"Set-Cookie: {page.session_cookie}={secrets.token_hex(16)}; Path=/; HttpOnly; SameSite=Lax")
+        lines.append("Connection: close")
+        head = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii", "replace")
         return head + body
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, proto: str) -> None:
@@ -327,7 +339,12 @@ class WebHoneypot:
             q = self.quarantine.store(body)
             ev["body_stored"] = q["stored"]
             ev["body_md5"] = q["md5"]
+        site = self.site()
+        page = site.lookup(method, path)
+        ev["decoy"] = site.name
+        if page.status != 200:
+            ev["status"] = page.status
         self.log.emit(proto, "request", **ev)
 
-        writer.write(self._response(method == "HEAD"))
+        writer.write(self._response(method == "HEAD", page))
         await writer.drain()

@@ -63,6 +63,7 @@ class RuleViews:
             web.post("/settings/purge", self.settings_purge),
             web.post("/settings/vacuum", self.settings_vacuum),
             web.post("/settings/access", self.settings_access),
+            web.post("/settings/sensor", self.settings_sensor),
             web.post("/settings/delete", self.delete_confirm),
             web.post("/settings/delete/run", self.delete_run),
         ]
@@ -373,7 +374,8 @@ def _access_info(self, request: web.Request, draft: str | None = None) -> dict:
 
 
 async def _settings_page(self, request: web.Request, errors: list | None = None, saved: bool = False,
-                         access_draft: str | None = None, access_errors: list | None = None):
+                         access_draft: str | None = None, access_errors: list | None = None,
+                         sensor_errors: list | None = None):
     one = lambda sql: self.rw.execute(sql).fetchone()[0]  # noqa: E731
     stats = {
         "events": one("SELECT COUNT(*) FROM events"), "oldest": one("SELECT MIN(ts) FROM events") or "",
@@ -408,7 +410,10 @@ async def _settings_page(self, request: web.Request, errors: list | None = None,
                          last_vacuum=settings.get_state(self.rw, "last_vacuum"), deletions=datadelete.recent(self.rw),
                          deleted=request.query.get("deleted") == "1", acc=_access_info(self, request, access_draft),
                          access_errors=access_errors or [], access_saved=request.query.get("access") == "1",
-                         max_days=settings.MAX_RETENTION_DAYS, nav="settings")
+                         max_days=settings.MAX_RETENTION_DAYS, sensor=settings.sensor_control(),
+                         sensor_defaults=settings.sensor_defaults(), decoys=settings.WEB_DECOYS,
+                         max_attempts=settings.MAX_SSH_ATTEMPTS, sensor_errors=sensor_errors or [],
+                         sensor_saved=request.query.get("sensor") == "1", nav="settings")
 
 
 async def _settings_post(self, request: web.Request):
@@ -486,6 +491,22 @@ async def _settings_access(self, request: web.Request):
     raise web.HTTPSeeOther("/settings?access=1")
 
 
+async def _settings_sensor(self, request: web.Request):
+    """Web decoy and SSH login attempts for the HTTP/SSH sensor (written to the control volume)."""
+    values, errs = settings.validate_sensor(await request.post())
+    if not errs:
+        try:
+            settings.write_sensor_control(values)
+        except OSError as exc:
+            errs.append(f"Could not write the sensor control file ({type(exc).__name__}). "
+                        "Is the sensor-control volume mounted at /control (docker compose up -d)?")
+    if errs:
+        return await self.settings_page(request, sensor_errors=errs)
+    print(f"[admin] sensor settings set to {json.dumps(values)} by {self.admin_user}", flush=True)
+    raise web.HTTPSeeOther("/settings?sensor=1#sensor")
+
+
+RuleViews.settings_sensor = _settings_sensor
 RuleViews.settings_access = _settings_access
 RuleViews.settings_vacuum = _settings_vacuum
 RuleViews.delete_confirm = _delete_confirm

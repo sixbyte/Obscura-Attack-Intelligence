@@ -13,7 +13,9 @@ RUN rm -f /usr/bin/apt* /usr/bin/dpkg* \
  && pip uninstall -y pip setuptools wheel 2>/dev/null || true \
  && groupadd -g 10001 hp \
  && useradd -u 10001 -g hp -M -d /nonexistent -s /usr/sbin/nologin hp \
- && mkdir -p /data/logs && chown -R 10001:10001 /data && chmod 750 /data /data/logs
+ && mkdir -p /data/logs && chown -R 10001:10001 /data && chmod 750 /data /data/logs \
+ # sensor-control volume: written by the admin UI (uid 10002), mounted read-only here
+ && mkdir -p /control && chown 10002:10002 /control && chmod 755 /control
 COPY --from=build /venv /venv
 COPY --chown=root:root --chmod=0644 credentials.txt /app/credentials.txt
 COPY --chown=root:root hp /app/hp

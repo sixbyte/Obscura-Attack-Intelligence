@@ -67,11 +67,16 @@ Log in as `ADMIN_USER` (default `admin`) with `ADMIN_PASSWORD` from `.env`. To p
 ## Features
 
 ### HTTP / HTTPS
-- Answers **every request with `200 OK`** (any method, any path, even malformed). HEAD gets no body.
+- Answers **every request** (any method, any path, even malformed) with a page of the active decoy, normally `200 OK`. HEAD gets no body.
 - Records: source IP/port, method, request target, path, parsed query, HTTP version, all headers (order preserved), Host, User-Agent, body (first 16 KB as base64, SHA-256/MD5 of the whole body), TLS SNI / version / cipher.
 - Non-HTTP bytes (e.g. TLS sent to the plaintext port by scanners) are recorded as `raw` events.
 - A self-signed TLS certificate is generated on first start (`TLS_CN` sets the CN). Replace `/data/tls/cert.pem` and `key.pem` to use your own.
-- The response body imitates the Ubuntu Apache default page.
+- **Decoy sites** (`WEB_DECOY`, switchable at runtime on the admin **Settings** page, no restart):
+  - `apache` — the Ubuntu Apache default page (default; `HTTP_RESPONSE_FILE` replaces it).
+  - `wordpress` — a fresh WordPress install: front page with "Hello world!", `wp-login.php`, `/wp-admin/` redirect, `xmlrpc.php` (login fault), `/wp-json/` and a user list with `admin`.
+  - `portal` — a customer portal sign-in page with password reset.
+  - `admin` — an administration console login.
+  All pages are static and rendered once at start-up; nothing the client sends is reflected, and logins always fail with "incorrect password" (the submitted credentials are in the logged request body). `WEB_SITE_NAME` sets the site / company name on the pages. Each request event records the decoy that answered it (`decoy`).
 
 ### SSH (full emulation)
 - Regular SSH clients can log in and get an Ubuntu 22.04-style prompt and shell.
@@ -81,7 +86,7 @@ Log in as `ADMIN_USER` (default `admin`) with `ADMIN_PASSWORD` from `.env`. To p
 - Files the attacker creates or tries to run (scripts, binaries) are hashed (SHA-256 / MD5) and stored as samples in `/data/quarantine/<sha256>.bin` (not executable, size-capped).
 - Refused and recorded: SFTP / SCP, local/remote port forwarding (targets recorded as IOCs), agent forwarding, X11 forwarding.
 - Records: client version, every auth attempt (username, password, public-key fingerprint), each input line, commands and output, created files, download attempts, password changes (`chpasswd` …), crontab persistence attempts, and more.
-- Login policy (`SSH_AUTH_MODE`): `any` (everything succeeds) / `list` (only `sensor/credentials.txt`) / `none` (always fail, credential collection only). `SSH_MIN_ATTEMPTS` makes login succeed from the Nth attempt.
+- Login policy (`SSH_AUTH_MODE`): `any` (everything succeeds) / `list` (only `sensor/credentials.txt`) / `none` (always fail, credential collection only). `SSH_MIN_ATTEMPTS` / `SSH_MAX_ATTEMPTS` make each source IP succeed after a random number of password attempts in that range (counted across its connections for an hour; `1`/`1` = first attempt), so brute-forcers send more credentials before one "works"; the accepted credential keeps working for that IP. The range can also be changed at runtime on the **Settings** page. Auth events record `ip_attempt` and `attempts_needed`. (On Docker Desktop all clients share the gateway address and therefore one counter.)
 - SSH host keys are generated once and kept in a volume, so they survive restarts.
 
 ### SMB / LDAP / WinRM (Windows services)
