@@ -1,0 +1,36 @@
+title: D-Link router currentsetting.htm disclosure probe
+id: c0384891-e994-482f-9eab-6eb65edf093e
+status: experimental
+description: Unauthenticated GET request for currentsetting.htm, a D-Link DSL/cable router page that discloses device credentials
+  without login. Exploit scanners request it to harvest router passwords before launching model-specific attacks.
+author: D-Link router currentsetting.htm disclosure probe
+date: 2026-12-01
+logsource:
+  product: obscura
+  service: http
+  category: request
+detection:
+  sel:
+    path_decoded|endswith: currentsetting.htm
+  condition: sel
+falsepositives:
+- none expected on a honeypot
+level: low
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+tests:
+  match:
+  - proto: http
+    event: request
+    method: GET
+    path: /currentsetting.htm
+  nomatch:
+  - proto: http
+    event: request
+    method: GET
+    path: /
+  - proto: http
+    event: request
+    method: GET
+    path: /settings.htm
