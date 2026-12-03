@@ -1,0 +1,55 @@
+title: WordPress endpoint reconnaissance probe
+id: 4ca52097-c39f-4343-ae96-bba1d7366ea1
+status: experimental
+description: 'Requests for WordPress-specific endpoints (wp-json REST API including wp/v2/users user enumeration, xmlrpc.php,
+  wp-login.php, wp-admin, wp-content/wp-includes static fingerprinting, wp-cron.php). Scanners use them to find WordPress
+  sites for user enumeration, brute forcing and plugin/theme exploitation. Reconnaissance only - no CVE is asserted.
+
+  '
+author: mia
+date: 2026-12-02
+logsource:
+  product: obscura
+  service: http
+  category: request
+detection:
+  sel:
+    path_decoded|re: ^/(wp-json([/?]|$)|xmlrpc\.php|wp-login\.php|wp-admin([/?]|$)|wp-content/|wp-includes/|wp-cron\.php)
+  condition: sel
+falsepositives:
+- none expected on a honeypot
+level: low
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+tests:
+  match:
+  - proto: http
+    event: request
+    method: GET
+    path: /wp-json/wp/v2/users
+  - proto: http
+    event: request
+    method: GET
+    path: /xmlrpc.php
+  - proto: http
+    event: request
+    method: GET
+    path: /wp-login.php
+  - proto: http
+    event: request
+    method: GET
+    path: /wp-content/themes/twentytwentyfive/style.css
+  nomatch:
+  - proto: http
+    event: request
+    method: GET
+    path: /news/xmlrpc-guide.html
+  - proto: http
+    event: request
+    method: GET
+    path: /
+  - proto: http
+    event: request
+    method: GET
+    path: /login
