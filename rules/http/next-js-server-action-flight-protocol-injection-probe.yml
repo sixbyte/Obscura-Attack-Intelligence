@@ -1,0 +1,54 @@
+title: Next.js Server Action flight-protocol injection probe
+id: 7a46da47-d35f-43b3-9091-8978a43c1edd
+status: experimental
+description: POST carrying a Next-Action header with a React Server Components flight body containing prototype-pollution
+  markers (__proto__ with then and constructor chains, plus _response) or a forged NEXT_REDIRECT digest. Matches in-the-wild
+  scanner canaries probing Next.js RSC deserialization and redirect injection. No legitimate Next.js app runs on this honeypot.
+author: mia
+date: 2026-12-03
+logsource:
+  product: obscura
+  service: http
+  category: request
+detection:
+  action:
+    headers_text|contains: next-action
+  marker:
+  - body|contains|all:
+    - __proto__
+    - _response
+  - body|contains: NEXT_REDIRECT
+  condition: action and marker
+falsepositives:
+- none expected on a honeypot
+level: high
+tags:
+- attack.initial_access
+- attack.t1190
+tests:
+  match:
+  - proto: http
+    event: request
+    method: POST
+    path: /
+    headers_text: 'content-type: multipart/form-data
+
+      next-action: x'
+    body: flight marker __proto__ then chain _response prefix NEXT_REDIRECT digest
+  - proto: http
+    event: request
+    method: POST
+    path: /login
+    headers_text: 'next-action: x'
+    body: digest NEXT_REDIRECT push redirect marker
+  nomatch:
+  - proto: http
+    event: request
+    method: POST
+    path: /
+    body: normal json login form body
+  - proto: http
+    event: request
+    method: GET
+    path: /
+    headers_text: 'user-agent: test'
