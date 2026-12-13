@@ -382,6 +382,7 @@ class Views:
         one = lambda sql, a=(): (self.q(sql, a)[0][0] or 0)  # noqa: E731
         win = "ts>=? AND ts<?"
         w = (since, until)
+        sources = dashgeo.per_ip(self.db, since, until)
         totals = {
             "events": one(f"SELECT COUNT(*) FROM events WHERE {win}", w),
             "http": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto IN ('http','https') AND event IN ('request','raw')", w),
@@ -389,7 +390,7 @@ class Views:
             "ssh_login": one("SELECT COUNT(*) FROM sessions WHERE login=1 AND start>=? AND start<?", w),
             "auth": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ssh' AND event='auth_password'", w),
             "commands": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ssh' AND event='command'", w),
-            "ips": one(f"SELECT COUNT(DISTINCT src_ip) FROM events WHERE {win} AND src_ip!=''", w),
+            "ips": len(sources),
             "smb": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='smb' AND event='connect'", w),
             "ldap": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='ldap' AND event='connect'", w),
             "winrm": one(f"SELECT COUNT(*) FROM events WHERE {win} AND proto='winrm' AND event='connect'", w),
@@ -405,17 +406,7 @@ class Views:
             m = max([1] + [r["count"] for r in rows])
             return [{"value": r["value"], "count": r["count"], "last": r["last_seen"], "pct": 100 * r["count"] / m} for r in rows]
 
-        top_ips = self.q(
-            f"""SELECT src_ip AS ip,
-                      SUM(proto IN ('http','https') AND event IN ('request','raw')) AS web,
-                      SUM(proto='ssh' AND event='connect') AS ssh_conn,
-                      SUM(proto='ssh' AND event='auth_password') AS ssh_auth,
-                      SUM(proto='ssh' AND event='command') AS commands,
-                      SUM(proto='smb' AND event='connect') AS smb,
-                      SUM(proto='ldap' AND event='connect') AS ldap,
-                      SUM(proto='winrm' AND event='connect') AS winrm,
-                      MAX(ts) AS last_seen, COUNT(*) AS total
-               FROM events WHERE {win} AND src_ip!='' GROUP BY src_ip ORDER BY total DESC LIMIT 15""", w)
+        top_ips = sorted(sources, key=lambda row: (-row["total"], row["ip"]))[:15]
         recent_logins = self.q("SELECT * FROM sessions WHERE login=1 AND start>=? AND start<? ORDER BY start DESC LIMIT 10", w)
         return self.render(
             "dashboard.html", totals=totals, chart=chart, top_ips=top_ips, rng=rng, ranges=settings.RANGES,
@@ -423,7 +414,7 @@ class Views:
             top_path=top("http_path"), top_ua=top("user_agent"), top_cmd=top("ssh_command"),
             top_url=top("url"), top_client=top("ssh_client"), recent_logins=recent_logins,
             top_ntlm_user=top("ntlm_user"), top_share=top("smb_share"), top_winrm=top("winrm_command"),
-            retention=settings.get(self.db, "retention_days"), **dashgeo.panels(self.db, since, until),
+            retention=settings.get(self.db, "retention_days"), **dashgeo.panels_for_items(sources),
             contrib_banner=contribsel.banner(self.db),
         )
 

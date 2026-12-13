@@ -35,14 +35,33 @@ def world() -> dict:
 def per_ip(db, since: str, until: str) -> list[dict]:
     """Every source IP active in the period with its event count, country, AS and category."""
     rows = db.execute(
-        """WITH r AS (SELECT src_ip ip, COUNT(*) n FROM events WHERE ts >= ? AND ts < ? AND src_ip != ''
-                      GROUP BY src_ip)
-           SELECT r.ip, r.n, UPPER(COALESCE(NULLIF(e.country, ''), NULLIF(e.as_cc, ''), '')) cc,
-                  e.ip IS NOT NULL AS looked_up, e.asn, e.as_name, e.org, COALESCE(f.category, 'unknown') cat
-           FROM r LEFT JOIN ip_enrich e ON e.ip = r.ip LEFT JOIN ip_effective f ON f.ip = r.ip""",
-        (since, until)).fetchall()
-    return [{"ip": r[0], "n": r[1], "cc": r[2] if CC_RE.fullmatch(r[2] or "") else "", "looked_up": bool(r[3]),
-             "asn": r[4], "as_name": r[5] or r[6] or "", "cat": r[7]} for r in rows]
+        """WITH r AS (
+               SELECT src_ip AS ip, COUNT(*) AS total, MAX(ts) AS last_seen,
+                      SUM(proto IN ('http','https') AND event IN ('request','raw')) AS web,
+                      SUM(proto='ssh' AND event='connect') AS ssh_conn,
+                      SUM(proto='ssh' AND event='auth_password') AS ssh_auth,
+                      SUM(proto='ssh' AND event='command') AS commands,
+                      SUM(proto='smb' AND event='connect') AS smb,
+                      SUM(proto='ldap' AND event='connect') AS ldap,
+                      SUM(proto='winrm' AND event='connect') AS winrm
+               FROM events WHERE ts >= ? AND ts < ? AND src_ip != '' GROUP BY src_ip
+           )
+           SELECT r.*, UPPER(COALESCE(NULLIF(e.country, ''), NULLIF(e.as_cc, ''), '')) AS cc,
+                  e.ip IS NOT NULL AS looked_up, e.asn, COALESCE(NULLIF(e.as_name, ''), e.org, '') AS as_name,
+                  COALESCE(o.category, c.category, 'unknown') AS cat
+           FROM r LEFT JOIN ip_enrich e ON e.ip = r.ip
+           LEFT JOIN ip_category c ON c.ip = r.ip
+           LEFT JOIN ip_category_override o ON o.ip = r.ip""",
+        (since, until))
+    keys = [column[0] for column in rows.description]
+    items = []
+    for row in rows:
+        item = dict(zip(keys, row))
+        item["n"] = item["total"]
+        item["cc"] = item["cc"] if CC_RE.fullmatch(item["cc"] or "") else ""
+        item["looked_up"] = bool(item["looked_up"])
+        items.append(item)
+    return items
 
 
 def countries(items: list[dict]) -> dict:
@@ -119,6 +138,9 @@ def breakdown(items: list[dict]) -> dict:
             "pending": pending, "asn_by_ips": by_ips, "asn_by_events": by_events}
 
 
-def panels(db, since: str, until: str) -> dict:
-    items = per_ip(db, since, until)
+def panels_for_items(items: list[dict]) -> dict:
     return {"geo": countries(items), "src": breakdown(items)}
+
+
+def panels(db, since: str, until: str) -> dict:
+    return panels_for_items(per_ip(db, since, until))
