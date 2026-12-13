@@ -20,6 +20,8 @@
   <span class="sep">{{ rng.since|lt }} – {{ rng.until|lt }} {{ tz_label }} · data kept {{ 'forever' if retention == 0 else (retention ~ ' days') }} (<a href="/settings">settings</a>)</span>
 </div>
 
+{% if dashboard_ready is undefined or dashboard_ready %}
+{% if dashboard_age is defined %}<p class="muted" role="status">Snapshot completed {{ dashboard_age }} seconds ago.{% if dashboard_updating %} Updating in the background.{% endif %}</p>{% endif %}
 <div class="tiles">
   <div class="tile"><span>Events</span><b>{{ totals.events }}</b><small>{{ totals.ips }} source IPs</small></div>
   <div class="tile"><span>HTTP/HTTPS requests</span><b>{{ totals.http }}</b></div>
@@ -144,4 +146,7 @@
     {% else %}<tr><td colspan="6" class="muted">No data</td></tr>{% endfor %}
   </table>
 </section>
+{% else %}
+<p class="muted" role="status">{% if dashboard_updating %}Preparing dashboard data.{% else %}Dashboard data is temporarily unavailable.{% endif %} This page will refresh automatically.</p>
+{% endif %}
 {% endblock %}

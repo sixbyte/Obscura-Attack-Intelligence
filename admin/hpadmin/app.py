@@ -18,12 +18,14 @@ Security model
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextvars
 import csv
 import hmac
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -32,6 +34,8 @@ import sys
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import jinja2
@@ -333,6 +337,11 @@ class Views:
         self.store = store
         self.ing = ingestor
         self.db = store.reader()
+        self.dashboard_cache = OrderedDict()
+        self.dashboard_tasks = {}
+        self.dashboard_retry = {}
+        self.dashboard_worker = asyncio.Lock()
+        self.dashboard_stopping = threading.Event()
         self.env = jinja2.Environment(
             loader=jinja2.FileSystemLoader(os.path.join(HERE, "templates")),
             autoescape=True,  # escape everything, including .txt etc.
@@ -356,30 +365,95 @@ class Views:
         return web.Response(text=html, content_type="text/html", charset="utf-8")
 
     # ---------------------------------------------------------- dashboard
-    def _range(self, request: web.Request) -> dict:
+    def _range(self, query) -> dict:
         """Dashboard time range from ?range= (or custom ?from=&to=), default from Settings."""
-        key = request.query.get("range", "") or settings.get(self.db, "dashboard_range")
+        key = query.get("range", "") or settings.get(self.db, "dashboard_range")
         now = datetime.now(timezone.utc)
         if key == "custom":
-            lo = parse_local(request.query.get("from", "")[:20])
-            hi = parse_local_end(request.query.get("to", "")[:20])
+            lo = parse_local(query.get("from", "")[:20])
+            hi = parse_local_end(query.get("to", "")[:20])
             if lo:
                 since = datetime.fromisoformat(lo).replace(tzinfo=timezone.utc)
                 until = datetime.fromisoformat(hi).replace(tzinfo=timezone.utc) if hi else now
                 if until > since:
                     return {"key": "custom", "label": "custom", "since": since, "until": min(until, now + timedelta(days=1)),
-                            "from": request.query.get("from", "")[:20], "to": request.query.get("to", "")[:20]}
+                            "from": query.get("from", "")[:20], "to": query.get("to", "")[:20]}
             key = "14d"
         if key not in settings.RANGES:
             key = "14d"
         label, hours = settings.RANGES[key]
         return {"key": key, "label": label, "since": now - timedelta(hours=hours), "until": now, "from": "", "to": ""}
 
+    def _queue_dashboard(self, key, rng: dict) -> bool:
+        if key in self.dashboard_tasks:
+            return True
+        if (self.dashboard_stopping.is_set() or len(self.dashboard_tasks) >= 4
+                or self.dashboard_retry.get(key, 0) > time.monotonic()):
+            return False
+        self.dashboard_tasks[key] = asyncio.create_task(self._refresh_dashboard(key, rng))
+        return True
+
+    async def _refresh_dashboard(self, key, rng: dict) -> None:
+        try:
+            async with self.dashboard_worker:
+                if self.dashboard_stopping.is_set():
+                    return
+                snapshot = await asyncio.to_thread(self._dashboard_snapshot, rng)
+            self.dashboard_cache[key] = (time.monotonic(), snapshot)
+            self.dashboard_cache.move_to_end(key)
+            if len(self.dashboard_cache) > 8:
+                self.dashboard_cache.popitem(last=False)
+            self.dashboard_retry.pop(key, None)
+        except Exception:
+            if not self.dashboard_stopping.is_set():
+                logging.getLogger(__name__).exception("Dashboard aggregation failed")
+                now = time.monotonic()
+                self.dashboard_retry = {k: t for k, t in self.dashboard_retry.items() if t > now}
+                if len(self.dashboard_retry) >= 8:
+                    self.dashboard_retry.pop(next(iter(self.dashboard_retry)))
+                self.dashboard_retry[key] = now + 30
+        finally:
+            self.dashboard_tasks.pop(key, None)
+
+    async def dashboard_lifecycle(self, app):
+        for rng in (self._range({"range": "24h"}), self._range({})):
+            self._queue_dashboard(rng["key"], rng)
+        yield
+        self.dashboard_stopping.set()
+        if self.dashboard_tasks:
+            await asyncio.gather(*tuple(self.dashboard_tasks.values()))
+
     async def dashboard(self, request: web.Request) -> web.Response:
-        rng = self._range(request)
+        rng = self._range(request.query)
+        key = (rng["key"], rng["from"], rng["to"]) if rng["key"] == "custom" else rng["key"]
+        cached = self.dashboard_cache.get(key)
+        age = time.monotonic() - cached[0] if cached else float("inf")
+        updating = age >= 60 and self._queue_dashboard(key, rng)
+        if cached:
+            self.dashboard_cache.move_to_end(key)
+            return self.render("dashboard.html", dashboard_ready=True, dashboard_updating=updating,
+                               dashboard_age=int(age), contrib_banner=contribsel.banner(self.db), **cached[1])
+        response = self.render("dashboard.html", dashboard_ready=False, dashboard_updating=updating,
+                               rng=rng, ranges=settings.RANGES, contrib_banner=contribsel.banner(self.db),
+                               retention=settings.get(self.db, "retention_days"))
+        response.headers["Refresh"] = "8"
+        return response
+
+    def _dashboard_snapshot(self, rng: dict) -> dict:
+        deadline = time.monotonic() + 300
+        with closing(self.store.reader()) as db:
+            db.set_progress_handler(
+                lambda: int(self.dashboard_stopping.is_set() or time.monotonic() > deadline), 20000)
+            db.execute("BEGIN")
+            return self._dashboard_data(db, rng)
+
+    def _dashboard_data(self, db, rng: dict) -> dict:
+        def query(sql, args=()):
+            return db.execute(sql, args).fetchall()
+
         since = rng["since"].strftime("%Y-%m-%dT%H:%M:%S")
         until = rng["until"].strftime("%Y-%m-%dT%H:%M:%S") + "~"
-        one = lambda sql, a=(): (self.q(sql, a)[0][0] or 0)  # noqa: E731
+        one = lambda sql, a=(): (query(sql, a)[0][0] or 0)  # noqa: E731
         win = "ts>=? AND ts<?"
         w = (since, until)
         totals = {
@@ -397,15 +471,15 @@ class Views:
             "detections": one(f"SELECT COUNT(*) FROM detections WHERE {win}", w),
             "payloads": one("SELECT COUNT(*) FROM iocs WHERE type='sha256' AND last_seen>=? AND last_seen<?", w),
         }
-        chart = self._chart(rng, since, until)
+        chart = self._chart(query, rng, since, until)
 
         def top(typ: str, n: int = 10):
-            rows = self.q("SELECT value, count, last_seen FROM iocs WHERE type=? AND last_seen>=? AND last_seen<? "
+            rows = query("SELECT value, count, last_seen FROM iocs WHERE type=? AND last_seen>=? AND last_seen<? "
                           "ORDER BY count DESC LIMIT ?", (typ, since, until, n))
             m = max([1] + [r["count"] for r in rows])
             return [{"value": r["value"], "count": r["count"], "last": r["last_seen"], "pct": 100 * r["count"] / m} for r in rows]
 
-        top_ips = self.q(
+        top_ips = query(
             f"""SELECT src_ip AS ip,
                       SUM(proto IN ('http','https') AND event IN ('request','raw')) AS web,
                       SUM(proto='ssh' AND event='connect') AS ssh_conn,
@@ -416,22 +490,21 @@ class Views:
                       SUM(proto='winrm' AND event='connect') AS winrm,
                       MAX(ts) AS last_seen, COUNT(*) AS total
                FROM events WHERE {win} AND src_ip!='' GROUP BY src_ip ORDER BY total DESC LIMIT 15""", w)
-        recent_logins = self.q("SELECT * FROM sessions WHERE login=1 AND start>=? AND start<? ORDER BY start DESC LIMIT 10", w)
-        return self.render(
-            "dashboard.html", totals=totals, chart=chart, top_ips=top_ips, rng=rng, ranges=settings.RANGES,
+        recent_logins = query("SELECT * FROM sessions WHERE login=1 AND start>=? AND start<? ORDER BY start DESC LIMIT 10", w)
+        return dict(
+            totals=totals, chart=chart, top_ips=top_ips, rng=rng, ranges=settings.RANGES,
             top_user=top("username"), top_pass=top("password"), top_cred=top("credential"),
             top_path=top("http_path"), top_ua=top("user_agent"), top_cmd=top("ssh_command"),
             top_url=top("url"), top_client=top("ssh_client"), recent_logins=recent_logins,
             top_ntlm_user=top("ntlm_user"), top_share=top("smb_share"), top_winrm=top("winrm_command"),
-            retention=settings.get(self.db, "retention_days"), **dashgeo.panels(self.db, since, until),
-            contrib_banner=contribsel.banner(self.db),
+            retention=settings.get(db, "retention_days"), **dashgeo.panels(db, since, until),
         )
 
-    def _chart(self, rng: dict, since: str, until: str) -> dict:
+    def _chart(self, query, rng: dict, since: str, until: str) -> dict:
         """Stacked bars per protocol; bucket size follows the range (1 h / 6 h / 1 day), in ADMIN_TZ."""
         span_h = (rng["until"] - rng["since"]).total_seconds() / 3600
         step_h = 1 if span_h <= 48 else 6 if span_h <= 24 * 14 else 24
-        rows = self.q(
+        rows = query(
             """SELECT substr(ts,1,13) h,
                       CASE WHEN proto IN ('http','https') THEN 'web' ELSE proto END p, COUNT(*) c
                FROM events WHERE ts>=? AND ts<? AND (
@@ -889,6 +962,7 @@ def build_app() -> web.Application:
               "are refused until the host names / IPs used to reach the UI are listed there", file=sys.stderr, flush=True)
     app = web.Application(middlewares=make_middlewares(user, pw, mcp_token, access), client_max_size=256 * 1024)
     v = Views(store, ingestor)
+    app.cleanup_ctx.append(v.dashboard_lifecycle)
     v.env.globals["csrf"] = csrf_token(pw)
     lock = threading.Lock()
     port = os.environ.get("ADMIN_PUBLIC_PORT", "8088")
